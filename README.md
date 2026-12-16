@@ -54,15 +54,15 @@ Inspired by K-Lite Codec Pack and MPC-HC, built as a single binary (~15MB) with 
 ### Pre-built Binary (Recommended)
 ```bash
 # Download latest release
-wget https://github.com/yourusername/linux-media-player/releases/latest/download/linux-media-player
+wget https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/releases/latest/download/LinuxMediaPlayer-x86_64.AppImage
 chmod +x linux-media-player
 ./linux-media-player
 ```
 
 ### From Source (Universal Linux — Debian/Ubuntu, Fedora, Arch, openSUSE, Void, Alpine)
 ```bash
-git clone https://github.com/yourusername/linux-media-player.git
-cd linux-media-player
+git clone https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer.git
+cd LinuxMediaPlayer
 
 # Detects your package manager automatically (apt, dnf, pacman, zypper, xbps, apk)
 ./scripts/build_linux.sh --install-deps

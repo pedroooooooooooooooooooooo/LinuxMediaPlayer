@@ -35,21 +35,21 @@
 
   <project_license>MIT OR Apache-2.0</project_license>
   <developer_name>Linux Media Player Team</developer_name>
-  <homepage type="url">https://github.com/yourusername/linux-media-player</homepage>
-  <bugtracker type="url">https://github.com/yourusername/linux-media-player/issues</bugtracker>
-  <donation type="url">https://github.com/sponsors/yourusername</donation>
+  <homepage type="url">https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer</homepage>
+  <bugtracker type="url">https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/issues</bugtracker>
+  <donation type="url">https://github.com/sponsors/pedroooooooooooooooooooooo</donation>
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/yourusername/linux-media-player/main/screenshots/main.png</image>
+      <image>https://raw.githubusercontent.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/main/screenshots/main.png</image>
       <caption>Main player window with video playing</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/yourusername/linux-media-player/main/screenshots/preferences.png</image>
+      <image>https://raw.githubusercontent.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/main/screenshots/preferences.png</image>
       <caption>Advanced preferences dialog</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/yourusername/linux-media-player/main/screenshots/equalizer.png</image>
+      <image>https://raw.githubusercontent.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/main/screenshots/equalizer.png</image>
       <caption>10-band graphic equalizer</caption>
     </screenshot>
   </screenshots>
