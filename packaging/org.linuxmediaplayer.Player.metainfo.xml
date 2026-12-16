@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.linuxmediaplayer.Player</id>
+  <launchable type="desktop-id">org.linuxmediaplayer.Player.desktop</launchable>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Linux Media Player</name>
+  <summary>Lightweight native media player with MPV backend</summary>
+  <description>
+    <p>Linux Media Player is a modern, lightweight media player built in Rust with MPV as its backend.
+    It provides maximum format support and hardware acceleration for Intel, AMD, and NVIDIA GPUs.</p>
+
+    <p><b>Key Features:</b></p>
+    <ul>
+      <li><b>Hardware Acceleration:</b> VA-API (Intel/AMD), VDPAU (NVIDIA/AMD), CUDA/NVDEC (NVIDIA), Vulkan Video</li>
+      <li><b>HDR Support:</b> Tone mapping (Hable, BT.2390, Reinhard, Mobius), peak detection, gamut mapping</li>
+      <li><b>Audio Passthrough:</b> AC3, DTS, DTS-HD, TrueHD, Atmos, E-AC3 bitstream to receiver</li>
+      <li><b>Advanced Subtitles:</b> libass rendering, ASS/SSA, custom styling, RTL support</li>
+      <li><b>High-Quality Scaling:</b> EWA LanczosSharp, Spline36, Lanczos, Mitchell</li>
+      <li><b>Frame Interpolation:</b> Smooth motion (requires powerful GPU)</li>
+      <li><b>10-Band Equalizer:</b> With presets (Bass Boost, Vocal, Rock, Pop, Jazz, Classical, Electronic)</li>
+      <li><b>Black Background:</b> Clean, distraction-free viewing</li>
+      <li><b>Keyboard-Driven:</b> Extensive shortcuts (Space, arrows, [], {}, F, #, V, ., ,)</li>
+      <li><b>Native Binary:</b> Single ~15MB executable, no runtime dependencies</li>
+    </ul>
+
+    <p><b>Supported Formats:</b> MP4, MKV, AVI, MOV, FLV, WebM, MPEG, TS, MP3, FLAC, OGG, WAV, AAC, WMA, and hundreds more via FFmpeg.</p>
+
+    <p><b>GPU Support:</b></p>
+    <ul>
+      <li>Intel: VA-API (i965, iHD), Vulkan Video</li>
+      <li>AMD: VA-API (radeonsi), VDPAU, Vulkan Video (RADV)</li>
+      <li>NVIDIA: NVDEC/CUDA, VDPAU, Vulkan Video</li>
+    </ul>
+  </description>
+
+  <project_license>MIT OR Apache-2.0</project_license>
+  <developer_name>Linux Media Player Team</developer_name>
+  <homepage type="url">https://github.com/yourusername/linux-media-player</homepage>
+  <bugtracker type="url">https://github.com/yourusername/linux-media-player/issues</bugtracker>
+  <donation type="url">https://github.com/sponsors/yourusername</donation>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/yourusername/linux-media-player/main/screenshots/main.png</image>
+      <caption>Main player window with video playing</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/yourusername/linux-media-player/main/screenshots/preferences.png</image>
+      <caption>Advanced preferences dialog</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/yourusername/linux-media-player/main/screenshots/equalizer.png</image>
+      <caption>10-band graphic equalizer</caption>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="1.0.0" date="2026-12-16">
+      <description>
+        <p>Initial release</p>
+        <ul>
+          <li>Native Rust implementation with egui/eframe</li>
+          <li>MPV backend via libmpv</li>
+          <li>Hardware acceleration for Intel/AMD/NVIDIA</li>
+          <li>Audio passthrough (AC3/DTS/TrueHD/Atmos)</li>
+          <li>Advanced subtitle rendering (libass)</li>
+          <li>HDR tone mapping</li>
+          <li>10-band equalizer with presets</li>
+          <li>Extensive keyboard shortcuts</li>
+          <li>Single binary ~15MB</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+
+  <provides>
+    <binary>linux-media-player</binary>
+  </provides>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Player</category>
+    <category>Video</category>
+    <category>Audio</category>
+  </categories>
+
+  <keywords>
+    <keyword>video</keyword>
+    <keyword>audio</keyword>
+    <keyword>media</keyword>
+    <keyword>player</keyword>
+    <keyword>mpv</keyword>
+    <keyword>hardware</keyword>
+    <keyword>acceleration</keyword>
+    <keyword>hdr</keyword>
+    <keyword>passthrough</keyword>
+  </keywords>
+
+  <mimetypes>
+    <mimetype>video/mp4</mimetype>
+    <mimetype>video/x-matroska</mimetype>
+    <mimetype>video/x-msvideo</mimetype>
+    <mimetype>video/quicktime</mimetype>
+    <mimetype>video/x-flv</mimetype>
+    <mimetype>video/mpeg</mimetype>
+    <mimetype>video/webm</mimetype>
+    <mimetype>audio/mpeg</mimetype>
+    <mimetype>audio/flac</mimetype>
+    <mimetype>audio/ogg</mimetype>
+    <mimetype>audio/x-wav</mimetype>
+    <mimetype>audio/aac</mimetype>
+    <mimetype>audio/mp4</mimetype>
+    <mimetype>audio/x-ms-wma</mimetype>
+    <mimetype>application/vnd.rn-realmedia</mimetype>
+    <mimetype>application/ogg</mimetype>
+  </mimetypes>
+</component>

@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Build a universal AppImage (works on Ubuntu, Fedora, Arch, openSUSE, Void, etc.)
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+ARCH="$(uname -m)"
+APP_NAME="LinuxMediaPlayer"
+APP_ID="org.linuxmediaplayer.Player"
+APPDIR="$ROOT_DIR/target/AppDir"
+DIST_DIR="$ROOT_DIR/dist"
+
+echo "=== Building $APP_NAME AppImage ($ARCH) ==="
+
+# 1. Build release binary
+cargo build --release --features "wayland,x11"
+BINARY="$ROOT_DIR/target/release/linux-media-player"
+if [[ ! -f "$BINARY" ]]; then
+    echo "Error: release binary not found at $BINARY"
+    exit 1
+fi
+
+# 2. Prepare AppDir layout
+rm -rf "$APPDIR"
+mkdir -p \
+    "$APPDIR/usr/bin" \
+    "$APPDIR/usr/lib" \
+    "$APPDIR/usr/share/applications" \
+    "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+    "$APPDIR/usr/share/metainfo"
+
+cp "$BINARY" "$APPDIR/usr/bin/linux-media-player"
+chmod +x "$APPDIR/usr/bin/linux-media-player"
+
+cp "$ROOT_DIR/packaging/${APP_ID}.desktop" "$APPDIR/${APP_ID}.desktop"
+cp "$ROOT_DIR/packaging/${APP_ID}.desktop" "$APPDIR/usr/share/applications/${APP_ID}.desktop"
+cp "$ROOT_DIR/packaging/${APP_ID}.svg" "$APPDIR/${APP_ID}.svg"
+cp "$ROOT_DIR/packaging/${APP_ID}.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
+cp "$ROOT_DIR/packaging/${APP_ID}.metainfo.xml" "$APPDIR/usr/share/metainfo/${APP_ID}.metainfo.xml"
+
+# 3. Bundle non-core shared libraries (notably libmpv and codec/media deps)
+# Exclude glibc, OpenGL/EGL/Wayland/X11/DRM/Vulkan/audio-daemon base libraries
+# per AppImage portability best practices so host GPU drivers & display servers work.
+EXCLUDE_REGEX='^(linux-vdso|ld-linux|libc\.|libm\.|libdl\.|librt\.|libpthread\.|libresolv\.|libutil\.|libnss_|libnsl\.|libgcc_s\.|libstdc\+\+\.|libGL|libEGL|libGLES|libglapi|libgbm|libdrm|libvulkan|libwayland-|libX11|libXext|libXfixes|libXrender|libXrandr|libXcursor|libXi|libxcb|libxkbcommon|libasound\.|libpulse|libpipewire|libjack|libdbus-1|libsystemd|libexpat|libfontconfig|libfreetype|libz\.|libgmp|libhogweed|libnettle|libgnutls|libp11-kit)'
+
+copy_deps() {
+    local target_bin="$1"
+    ldd "$target_bin" | awk '/=> \// {print $3}' | while read -r lib; do
+        local base
+        base="$(basename "$lib")"
+        if [[ "$base" =~ $EXCLUDE_REGEX ]]; then
+            continue
+        fi
+        if [[ -f "$lib" && ! -f "$APPDIR/usr/lib/$base" ]]; then
+            cp -L "$lib" "$APPDIR/usr/lib/$base"
+            chmod 755 "$APPDIR/usr/lib/$base"
+        fi
+    done
+}
+
+echo "Bundling libmpv and media dependencies..."
+copy_deps "$BINARY"
+
+# Second pass for transitive deps of bundled libs (like libavcodec/libass/libplacebo)
+for lib in "$APPDIR/usr/lib/"*.so*; do
+    [[ -f "$lib" ]] || continue
+    copy_deps "$lib"
+done
+
+# 4. Create AppRun
+cat > "$APPDIR/AppRun" <<'EOF'
+#!/usr/bin/env bash
+HERE="$(dirname "$(readlink -f "$0")")"
+export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+export LC_NUMERIC=C
+exec "${HERE}/usr/bin/linux-media-player" "$@"
+EOF
+chmod +x "$APPDIR/AppRun"
+
+# 5. Locate or fetch appimagetool
+mkdir -p "$DIST_DIR"
+APPIMAGETOOL="$(command -v appimagetool || true)"
+if [[ -z "$APPIMAGETOOL" ]]; then
+    TOOL_CACHE="$ROOT_DIR/target/appimagetool-${ARCH}.AppImage"
+    if [[ ! -x "$TOOL_CACHE" ]]; then
+        case "$ARCH" in
+            x86_64)  URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" ;;
+            aarch64) URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage" ;;
+            *) echo "Unsupported architecture for appimagetool: $ARCH"; exit 1 ;;
+        esac
+        echo "Downloading appimagetool from $URL..."
+        curl -fL "$URL" -o "$TOOL_CACHE"
+        chmod +x "$TOOL_CACHE"
+    fi
+    APPIMAGETOOL="$TOOL_CACHE"
+fi
+
+OUT_FILE="$DIST_DIR/${APP_NAME}-${ARCH}.AppImage"
+echo "Generating $OUT_FILE..."
+ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" "$APPDIR" "$OUT_FILE"
+chmod +x "$OUT_FILE"
+
+echo ""
+echo "=== AppImage Build Complete ==="
+echo "Output: $OUT_FILE"
+ls -lh "$OUT_FILE"
