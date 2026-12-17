@@ -15,10 +15,9 @@ use eframe::glow::{self, HasContext as _};
 use crate::config::{Settings, SharedSettings};
 use crate::core::{MediaInfo, MpvPlayer, PlaybackState, PlayerEvent};
 use crate::media::{
-    classify_media, find_sidecar_subtitles, is_playlist_file, is_subtitle_file, load_playlist,
-    probe_media, MediaItem, MediaKind, Playlist,
+    classify_media, is_playlist_file, is_subtitle_file, load_playlist,
+    MediaItem, MediaKind, Playlist,
 };
-use crate::subtitle::{find_active_cue, parse_subtitle_file, SubtitleTrack};
 use crate::util::{format_file_size, format_speed, format_time, get_media_files_in_dir};
 
 const CONTROLS_HEIGHT: f32 = 52.0;
@@ -100,7 +99,10 @@ impl MpvGlState {
         );
         gl.bind_texture(glow::TEXTURE_2D, None);
 
-        let fbo = gl.create_framebuffer().ok()?;
+        let fbo = match gl.create_framebuffer() {
+            Ok(fbo) => fbo,
+            Err(_) => { gl.delete_texture(tex); return None; }
+        };
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
         gl.framebuffer_texture_2d(
             glow::FRAMEBUFFER,
@@ -184,8 +186,7 @@ pub struct App {
     // Media
     current_media: Option<MediaItem>,
     playlist: Playlist,
-    subtitle_tracks: Vec<SubtitleTrack>,
-    active_subtitle_track: Option<usize>,
+    pending_subtitles: Vec<PathBuf>,
 
     // UI state
     show_playlist: bool,
@@ -220,7 +221,7 @@ impl App {
         mpv: Arc<MpvPlayer>,
         settings: Settings,
     ) -> Self {
-        if let Some(gpa) = cc.get_proc_address.clone() {
+        if let Some(gpa) = cc.get_proc_address {
             if let Err(err) = mpv.init_render(&cc.egui_ctx, gpa) {
                 tracing::warn!("Could not initialize MPV OpenGL render context: {err}");
             }
@@ -247,8 +248,7 @@ impl App {
             fullscreen: false,
             current_media: None,
             playlist: Playlist::new(),
-            subtitle_tracks: Vec::new(),
-            active_subtitle_track: None,
+            pending_subtitles: Vec::new(),
             show_playlist,
             show_nav: false,
             dragging_seek: false,
@@ -270,6 +270,8 @@ impl App {
         }
     }
 
+    pub fn set_initial_fullscreen(&mut self, fullscreen: bool) { self.fullscreen = fullscreen; }
+
     pub fn trigger_startup_action(&mut self, action: StartupAction, _ctx: &Context) {
         match action {
             StartupAction::None => {}
@@ -284,46 +286,46 @@ impl App {
     }
 
     pub fn open_paths_or_urls(&mut self, items: &[String]) {
-        let mut to_add: Vec<PathBuf> = Vec::new();
-        let mut first_url: Option<String> = None;
-
+        let mut to_add = Vec::new();
+        let mut subtitles = Vec::new();
         for raw in items {
-            if raw.contains("://") {
-                if first_url.is_none() {
-                    first_url = Some(raw.clone());
-                }
-                self.playlist.add(PathBuf::from(raw));
-                continue;
-            }
             let p = PathBuf::from(raw);
-            if p.is_dir() {
+            if raw.contains("://") {
+                to_add.push(p);
+            } else if p.is_dir() {
                 to_add.extend(get_media_files_in_dir(&p, true));
             } else if is_playlist_file(&p) {
-                if let Ok(entries) = load_playlist(&p) {
-                    to_add.extend(entries);
+                match load_playlist(&p) {
+                    Ok(entries) => to_add.extend(entries),
+                    Err(err) => self.flash_osd(&err),
                 }
             } else if is_subtitle_file(&p) {
-                self.mpv.add_subtitle_file(&p.to_string_lossy());
-                if let Ok(track) = parse_subtitle_file(&p) {
-                    self.subtitle_tracks.push(track);
-                    self.active_subtitle_track = Some(self.subtitle_tracks.len() - 1);
-                }
+                subtitles.push(p);
             } else {
                 to_add.push(p);
             }
         }
-
-        if let Some(url) = first_url {
-            self.mpv.load_file(&url);
-            self.flash_osd("Abrindo URL...");
-            return;
-        }
-
-        if !to_add.is_empty() {
+        let opening_media = !to_add.is_empty();
+        if opening_media {
             let start_idx = self.playlist.entries.len();
             self.playlist.add_multiple(to_add);
-            self.playlist.set_index(start_idx);
             self.play_playlist_item(start_idx);
+        }
+        if !subtitles.is_empty() {
+            if opening_media || self.mpv.state() == PlaybackState::Stopped || self.current_media.is_none() {
+                self.pending_subtitles.extend(subtitles);
+            } else {
+                for sub in subtitles {
+                    self.add_subtitle(&sub);
+                }
+            }
+        }
+    }
+
+    fn add_subtitle(&mut self, path: &std::path::Path) {
+        match self.mpv.add_subtitle_file(&path.to_string_lossy()) {
+            Ok(()) => self.flash_osd("Legenda carregada"),
+            Err(err) => self.flash_osd(&format!("Erro na legenda: {err}")),
         }
     }
 
@@ -386,12 +388,11 @@ impl App {
                     self.open_paths_or_urls(&list);
                 }
                 DialogResult::Subtitle(sub) => {
-                    self.mpv.add_subtitle_file(&sub.to_string_lossy());
-                    if let Ok(track) = parse_subtitle_file(&sub) {
-                        self.subtitle_tracks.push(track);
-                        self.active_subtitle_track = Some(self.subtitle_tracks.len() - 1);
+                    if self.current_media.is_some() {
+                        self.add_subtitle(&sub);
+                    } else {
+                        self.pending_subtitles.push(sub);
                     }
-                    self.flash_osd("Legenda carregada");
                 }
             }
         }
@@ -404,18 +405,32 @@ impl App {
                     self.playing = true;
                     self.flash_osd("▶ Reproduzindo");
                 }
-                PlayerEvent::EndFile => {
+                PlayerEvent::EndFile { eof, error } => {
                     self.playing = false;
                     self.position = 0.0;
-                    if self.playlist.current_index + 1 < self.playlist.entries.len() {
-                        self.playlist_next();
+                    self.current_media = None;
+                    self.duration = 0.0;
+                    if let Some(err) = error {
+                        self.flash_osd(&format!("Falha na reprodução: {err}"));
+                    } else if eof {
+                        let (repeat_one, repeat_all) = {
+                            let settings = self.settings.lock().unwrap();
+                            (settings.playback.loop_file, settings.playback.loop_playlist)
+                        };
+                        if repeat_one && !self.playlist.entries.is_empty() {
+                            self.play_playlist_item(self.playlist.current_index);
+                        } else if self.playlist.current_index + 1 < self.playlist.entries.len()
+                            || (repeat_all && !self.playlist.entries.is_empty()) {
+                            self.playlist_next();
+                        }
                     }
                 }
                 PlayerEvent::FileLoaded => {
                     self.sync_media_info();
+                    for sub in std::mem::take(&mut self.pending_subtitles) { self.add_subtitle(&sub); }
                 }
                 PlayerEvent::TracksChanged => {
-                    self.sync_media_info();
+                    if self.current_media.is_some() { self.sync_media_info(); }
                 }
                 PlayerEvent::Pause => {
                     self.playing = false;
@@ -429,8 +444,8 @@ impl App {
 
         let info = self.mpv.media_info();
         self.playing = matches!(self.mpv.state(), PlaybackState::Playing);
-        self.position = info.position;
-        self.duration = info.duration.unwrap_or(0.0);
+        self.position = if self.current_media.is_some() && info.position.is_finite() { info.position.max(0.0) } else { 0.0 };
+        self.duration = if self.current_media.is_some() { info.duration.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0) } else { 0.0 };
         self.volume = info.volume;
         self.muted = info.muted;
         self.speed = info.speed;
@@ -453,11 +468,9 @@ impl App {
             PathBuf::from(&info.path)
         };
 
-        let mut item = if path.exists() {
-            probe_media(&path).unwrap_or_else(|_| Self::media_item_from_info(&path, &info))
-        } else {
-            Self::media_item_from_info(&path, &info)
-        };
+        // Metadata is already supplied by libmpv; do not block the UI on ffprobe.
+        let mut item = Self::media_item_from_info(&path, &info);
+        item.size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if item.duration.is_none() {
             item.duration = info.duration;
         }
@@ -470,17 +483,6 @@ impl App {
         }
         if item.audio_codec.is_empty() {
             item.audio_codec = info.audio_codec.clone();
-        }
-
-        // Load sidecar subtitles for fallback overlay if any
-        self.subtitle_tracks.clear();
-        self.active_subtitle_track = None;
-        if path.exists() {
-            for sub in find_sidecar_subtitles(&path) {
-                if let Ok(track) = parse_subtitle_file(&sub) {
-                    self.subtitle_tracks.push(track);
-                }
-            }
         }
 
         self.current_media = Some(item);
@@ -590,6 +592,8 @@ impl App {
             ));
         }
 
+        if let Some(pl) = layout.playlist { layout.video.max.x = pl.left(); }
+
         if self.show_nav {
             layout.nav_overlay = Some(Rect::from_min_size(
                 Pos2::new(available.left() + 40.0, layout.video.bottom() - 62.0),
@@ -659,7 +663,7 @@ impl App {
         painter.rect_filled(tb, 0.0, Color32::from_rgb(0x0d, 0x0d, 0x0d));
         painter.line_segment(
             [tb.left_bottom(), tb.right_bottom()],
-            Stroke::new(1.0, Color32::from_rgb(0x1e, 0x1e, 0x1e)),
+            Stroke::new(1.0_f32, Color32::from_rgb(0x1e, 0x1e, 0x1e)),
         );
 
         painter.circle_filled(
@@ -714,10 +718,7 @@ impl App {
 
         // Drag area on title bar
         let drag_rect = Rect::from_min_max(tb.min, Pos2::new(menu_btn.left(), tb.bottom()));
-        let drag_resp = ctx.memory_mut(|m| {
-            m.areas
-                .allocate(Id::new("title_drag"), drag_rect, Sense::click_and_drag())
-        });
+        let drag_resp = interact_rect(ctx, Id::new("title_drag"), drag_rect, Sense::click_and_drag());
         if drag_resp.drag_started() {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         } else if drag_resp.double_clicked() {
@@ -734,7 +735,7 @@ impl App {
         ];
 
         for (idx, (label, rect, is_close)) in btns.iter().enumerate() {
-            let resp = ctx.memory_mut(|m| m.areas.allocate(Id::new(("tb_btn", idx)), *rect, Sense::click()));
+            let resp = interact_rect(ctx, Id::new(("tb_btn", idx)), *rect, Sense::click());
             if resp.hovered() {
                 let fill = if *is_close {
                     Color32::from_rgb(0xc4, 0x2b, 0x1c)
@@ -751,7 +752,7 @@ impl App {
                 FontId::proportional(13.0),
                 Color32::WHITE,
             );
-            if resp.clicked() {
+            if resp.clicked() && self.modal.is_none() {
                 match idx {
                     0 => {
                         let mut s = self.settings.lock().unwrap();
@@ -802,10 +803,7 @@ impl App {
                 Vec2::new(w, layout.menu_bar.height()),
             );
 
-            let resp = ctx.memory_mut(|mem| {
-                mem.areas
-                    .allocate(Id::new(("menu_btn", i)), rect, Sense::click())
-            });
+            let resp = interact_rect(ctx, Id::new(("menu_btn", i)), rect, Sense::click());
 
             if resp.hovered() || self.active_menu == Some(i) {
                 painter.rect_filled(rect, 0.0, Color32::from_rgb(0x2a, 0x2a, 0x2a));
@@ -820,7 +818,7 @@ impl App {
                 Color32::from_rgb(0xf0, 0xf0, 0xf0),
             );
 
-            if resp.clicked() {
+            if resp.clicked() && self.modal.is_none() {
                 if self.active_menu == Some(i) {
                     self.active_menu = None;
                 } else {
@@ -838,7 +836,7 @@ impl App {
         };
 
         let pos = Pos2::new(
-            layout.menu_bar.left() + 8.0 + menu_idx as f32 * 70.0,
+            (layout.menu_bar.left() + 8.0 + menu_idx as f32 * 70.0).min(layout.screen.right() - 220.0),
             layout.menu_bar.bottom(),
         );
 
@@ -918,8 +916,7 @@ impl App {
                                 close_menu = true;
                             }
                             if ui.button("Captura de Tela (S)").clicked() {
-                                self.mpv.take_screenshot(false);
-                                self.flash_osd("Captura salva");
+                                self.screenshot(false);
                                 close_menu = true;
                             }
                         }
@@ -990,11 +987,7 @@ impl App {
         }
 
         let is_video_playing = self.mpv.has_render_context()
-            && self
-                .current_media
-                .as_ref()
-                .map(|m| m.kind == MediaKind::Video || m.width > 0)
-                .unwrap_or(false);
+            && self.current_media.as_ref().map(|m| m.kind == MediaKind::Video || m.kind == MediaKind::Image || m.width > 0).unwrap_or(false);
 
         if is_video_playing {
             let mpv = self.mpv.clone();
@@ -1016,9 +1009,11 @@ impl App {
                         let mut state = gl_state.lock().unwrap();
                         if let Some(fbo) = state.ensure_target(gl, vw, vh) {
                             let fbo_id = fbo.0.get() as i32;
-                            mpv.render_to_fbo(fbo_id, vw, vh, false);
-
                             let target_fbo = glow_painter.intermediate_fbo();
+                            if !mpv.render_to_fbo(fbo_id, vw, vh, false) {
+                                gl.bind_framebuffer(glow::FRAMEBUFFER, target_fbo);
+                                return;
+                            }
                             gl.disable(glow::SCISSOR_TEST);
                             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
                             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, target_fbo);
@@ -1037,6 +1032,8 @@ impl App {
                             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
                             gl.bind_framebuffer(glow::FRAMEBUFFER, target_fbo);
                             gl.viewport(0, 0, screen_w, screen_h);
+                        } else {
+                            gl.bind_framebuffer(glow::FRAMEBUFFER, glow_painter.intermediate_fbo());
                         }
                     }
                 })),
@@ -1058,19 +1055,14 @@ impl App {
             );
         }
 
-        // Fallback overlay subtitles if sidecar parsed locally and user enabled overlay
-        self.draw_subtitles(&painter, vr);
 
         // Video mouse interactions
         if self.modal.is_none() && self.active_menu.is_none() && self.context_menu_pos.is_none() {
-            let resp = ctx.memory_mut(|mem| {
-                mem.areas
-                    .allocate(Id::new("video_surface"), vr, Sense::click())
-            });
-            if resp.clicked() {
-                self.toggle_playback();
-            } else if resp.double_clicked() {
+            let resp = interact_rect(ctx, Id::new("video_surface"), vr, Sense::click());
+            if resp.double_clicked() {
                 self.toggle_fullscreen(ctx);
+            } else if resp.clicked() {
+                self.toggle_playback();
             } else if resp.secondary_clicked() {
                 if let Some(pos) = resp.interact_pointer_pos() {
                     self.context_menu_pos = Some(pos);
@@ -1104,7 +1096,7 @@ impl App {
             painter.circle_stroke(
                 center,
                 radius,
-                Stroke::new(2.0, Color32::from_rgba_unmultiplied(0x00, 0x78, 0xd7, 180)),
+                Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(0x00, 0x78, 0xd7, 180)),
             );
         }
 
@@ -1130,54 +1122,6 @@ impl App {
         );
     }
 
-    fn draw_subtitles(&self, painter: &egui::Painter, vr: Rect) {
-        if self.subtitle_tracks.is_empty() {
-            return;
-        }
-        let Some(idx) = self.active_subtitle_track else {
-            return;
-        };
-        let Some(track) = self.subtitle_tracks.get(idx) else {
-            return;
-        };
-
-        let settings = self.settings.lock().unwrap();
-        let pos = Duration::from_secs_f64(self.position.max(0.0));
-        if let Some(cue) = find_active_cue(track, pos) {
-            let base_y = vr.bottom() - vr.height() * 0.08;
-            self.draw_subtitle_cue(painter, vr, &cue.text, &settings.subtitle, base_y);
-        }
-    }
-
-    fn draw_subtitle_cue(
-        &self,
-        painter: &egui::Painter,
-        vr: Rect,
-        text: &str,
-        style: &crate::config::SubtitleSettings,
-        y: f32,
-    ) {
-        let font = FontId::proportional(style.sub_font_size.clamp(14.0, 64.0) * 0.45);
-        let color = parse_hex_color(&style.sub_color).unwrap_or(Color32::WHITE);
-        let wrap_width = (vr.width() * 0.85).max(200.0);
-        let galley = painter.layout(text.to_string(), font, color, wrap_width);
-        let gsize = galley.size();
-        let pos = Pos2::new(vr.center().x - gsize.x * 0.5, y - gsize.y);
-
-        if style.sub_border_size > 0.0 {
-            let outline = parse_hex_color(&style.sub_border_color).unwrap_or(Color32::BLACK);
-            let b = style.sub_border_size.clamp(1.0, 3.0);
-            for dx in [-b, 0.0, b] {
-                for dy in [-b, 0.0, b] {
-                    if dx != 0.0 || dy != 0.0 {
-                        painter.galley(Pos2::new(pos.x + dx, pos.y + dy), galley.clone(), outline);
-                    }
-                }
-            }
-        }
-        painter.galley(pos, galley, color);
-    }
-
     fn draw_seekbar(&mut self, ctx: &Context, layout: &LayoutRects) {
         let strip = layout.seek_strip;
         let dur = self.duration.max(0.0);
@@ -1191,11 +1135,8 @@ impl App {
         painter.rect_filled(strip, 2.0, Color32::from_rgb(0x1f, 0x1f, 0x1f));
 
         let base_active = self.modal.is_none() && self.active_menu.is_none();
-        if base_active {
-            let resp = ctx.memory_mut(|mem| {
-                mem.areas
-                    .allocate(Id::new("seekbar"), layout.seekbar, Sense::click_and_drag())
-            });
+        if base_active && dur > 0.0 {
+            let resp = interact_rect(ctx, Id::new("seekbar"), layout.seekbar, Sense::click_and_drag());
             let pointer = ctx.input(|i| i.pointer.hover_pos());
             let ptr = resp.interact_pointer_pos().or(pointer);
             let over = resp.hovered() || resp.dragged();
@@ -1289,7 +1230,7 @@ impl App {
                 painter.rect_stroke(
                     box_rect,
                     3.0,
-                    Stroke::new(1.0, Color32::from_rgb(96, 102, 110)),
+                    Stroke::new(1.0_f32, Color32::from_rgb(96, 102, 110)),
                     StrokeKind::Inside,
                 );
                 painter.text(
@@ -1312,7 +1253,7 @@ impl App {
         painter.rect_filled(rect, 0.0, Color32::from_rgb(0x12, 0x12, 0x12));
         painter.line_segment(
             [rect.left_top(), rect.right_top()],
-            Stroke::new(1.0, Color32::from_rgb(0x1e, 0x1e, 0x1e)),
+            Stroke::new(1.0_f32, Color32::from_rgb(0x1e, 0x1e, 0x1e)),
         );
 
         let cy = rect.center().y;
@@ -1334,10 +1275,7 @@ impl App {
                 Pos2::new(rect.left() + 12.0 + i as f32 * 42.0, cy - 17.0),
                 Vec2::new(38.0, 34.0),
             );
-            let resp = ctx.memory_mut(|mem| {
-                mem.areas
-                    .allocate(Id::new(("ctrl_btn", i)), br, Sense::click())
-            });
+            let resp = interact_rect(ctx, Id::new(("ctrl_btn", i)), br, Sense::click());
             if resp.hovered() {
                 painter.rect_filled(br, 4.0, Color32::from_rgb(0x2a, 0x2a, 0x2a));
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1386,17 +1324,11 @@ impl App {
         let mut speaker_click = false;
 
         if base_active {
-            let sr = ctx.memory_mut(|mem| {
-                mem.areas
-                    .allocate(Id::new("vol_speaker"), speaker_rect, Sense::click())
-            });
+            let sr = interact_rect(ctx, Id::new("vol_speaker"), speaker_rect, Sense::click());
             speaker_hover = sr.hovered();
             speaker_click = sr.clicked();
 
-            let br = ctx.memory_mut(|mem| {
-                mem.areas
-                    .allocate(Id::new("vol_box"), vol_box, Sense::click_and_drag())
-            });
+            let br = interact_rect(ctx, Id::new("vol_box"), vol_box, Sense::click_and_drag());
             if br.clicked() || br.dragged() {
                 if let Some(p) = br.interact_pointer_pos() {
                     let frac = ((p.x - vol_box.left()) / vol_box.width()).clamp(0.0, 1.0);
@@ -1433,7 +1365,7 @@ impl App {
         painter.rect_stroke(
             vol_box,
             2.0,
-            Stroke::new(1.0, Color32::from_rgb(0x44, 0x44, 0x44)),
+            Stroke::new(1.0_f32, Color32::from_rgb(0x44, 0x44, 0x44)),
             StrokeKind::Inside,
         );
 
@@ -1449,7 +1381,7 @@ impl App {
         let vol_text = if self.muted {
             "Mudo".to_string()
         } else {
-            format!("{:.0}%", self.volume.clamp(0.0, 200.0))
+            format!("{:.0}%", self.volume.clamp(0.0, 100.0))
         };
         painter.text(
             vol_box.center(),
@@ -1482,12 +1414,12 @@ impl App {
         let font = FontId::proportional(12.0);
         let col = Color32::from_rgb(0xc0, 0xc0, 0xc0);
 
-        let state = if self.playing {
-            "▶ Reproduzindo"
-        } else if self.current_media.is_some() {
-            "⏸ Pausado"
-        } else {
-            "■ Parado"
+        let state = match self.mpv.state() {
+            PlaybackState::Playing => "▶ Reproduzindo",
+            PlaybackState::Paused => "⏸ Pausado",
+            PlaybackState::Buffering => "Carregando",
+            PlaybackState::Error => "Erro",
+            PlaybackState::Stopped => "■ Parado",
         };
         painter.text(
             Pos2::new(rect.left() + 12.0, cy),
@@ -1524,9 +1456,9 @@ impl App {
             }
         }
 
-        let hwdec = self.mpv.get_hwdec_info();
-        if !hwdec.active.is_empty() && hwdec.active != "no" {
-            let badge = format!("HW: {}", hwdec.active);
+        let hwdec = self.mpv.media_info().hwdec_active;
+        if !hwdec.is_empty() && hwdec != "no" {
+            let badge = format!("HW: {}", hwdec);
             let hw_col = Color32::from_rgb(0x60, 0xc0, 0xff);
             let g = painter.layout_no_wrap(badge, font.clone(), hw_col);
             painter.galley(Pos2::new(x, cy - g.size().y * 0.5), g, hw_col);
@@ -1566,7 +1498,7 @@ impl App {
 
                 egui::Frame::new()
                     .fill(Color32::from_rgb(0x16, 0x18, 0x1b))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(0x30, 0x36, 0x3e)))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0x30, 0x36, 0x3e)))
                     .inner_margin(Margin::same(0))
                     .show(ui, |ui| {
                         let (head_rect, _) = ui.allocate_exact_size(
@@ -1577,7 +1509,7 @@ impl App {
                         painter.rect_filled(head_rect, 0.0, Color32::from_rgb(0x1e, 0x20, 0x24));
                         painter.line_segment(
                             [head_rect.left_bottom(), head_rect.right_bottom()],
-                            Stroke::new(1.0, Color32::from_rgb(0x30, 0x36, 0x3e)),
+                            Stroke::new(1.0_f32, Color32::from_rgb(0x30, 0x36, 0x3e)),
                         );
                         painter.text(
                             Pos2::new(head_rect.left() + 12.0, head_rect.center().y),
@@ -1713,6 +1645,7 @@ impl App {
             self.spawn_file_dialog();
         }
         if clear_clicked {
+            self.stop();
             self.playlist.clear();
         }
         if let Some(i) = clicked_item {
@@ -1736,7 +1669,7 @@ impl App {
         painter.rect_stroke(
             nav_rect,
             4.0,
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(92, 100, 112, 220)),
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(92, 100, 112, 220)),
             StrokeKind::Inside,
         );
 
@@ -1753,10 +1686,7 @@ impl App {
             let mut clicked = false;
 
             if base_active {
-                let resp = ctx.memory_mut(|mem| {
-                    mem.areas
-                        .allocate(Id::new(("nav_btn", i)), br, Sense::click())
-                });
+                let resp = interact_rect(ctx, Id::new(("nav_btn", i)), br, Sense::click());
                 hovered = resp.hovered();
                 clicked = resp.clicked();
                 if hovered {
@@ -1933,13 +1863,13 @@ impl App {
                         let resp = ui.text_edit_singleline(&mut input);
                         if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             if !input.trim().is_empty() {
-                                self.mpv.load_file(input.trim());
+                                self.open_paths_or_urls(&[input.trim().to_string()]);
                                 next_modal = None;
                             }
                         }
                         ui.horizontal(|ui| {
                             if ui.button("Abrir").clicked() && !input.trim().is_empty() {
-                                self.mpv.load_file(input.trim());
+                                self.open_paths_or_urls(&[input.trim().to_string()]);
                                 next_modal = None;
                             }
                             if ui.button("Cancelar").clicked() {
@@ -2093,6 +2023,7 @@ impl App {
                         let freqs = ["31Hz", "62Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz", "16kHz"];
                         let mut settings = self.settings.lock().unwrap();
                         ui.checkbox(&mut settings.audio.equalizer_enabled, "Ativar Equalizador");
+                        if settings.audio.audio_passthrough { ui.label("Desative o passthrough nas preferências para usar o equalizador."); }
                         for (i, freq) in freqs.iter().enumerate() {
                             if let Some(band) = settings.audio.equalizer_bands.get_mut(i) {
                                 ui.add(egui::Slider::new(band, -12.0..=12.0).text(*freq));
@@ -2103,7 +2034,8 @@ impl App {
                                 settings.audio.equalizer_bands.fill(0.0);
                             }
                             if ui.button("Fechar").clicked() {
-                                let _ = settings.save();
+                                self.mpv.apply_settings(&settings);
+                                if let Err(err) = settings.save() { tracing::error!("Falha ao salvar: {err}"); }
                                 next_modal = None;
                             }
                         });
@@ -2149,7 +2081,7 @@ impl App {
                     .show(ctx, |ui| {
                         ui.heading("Linux Media Player v1.0.0");
                         ui.label("Player de mídia nativo em Rust com backend libmpv.");
-                        ui.label("Suporte a aceleração por hardware (VA-API, VDPAU, NVDEC, Vulkan), HDR e legendas ASS/SRT/VTT.");
+                        ui.label("Renderização OpenGL integrada, decodificação por hardware conforme o suporte do sistema e legendas ASS/SRT/VTT.");
                         ui.separator();
                         if ui.button("Fechar").clicked() {
                             next_modal = None;
@@ -2168,10 +2100,10 @@ impl App {
     // --- Actions ---
 
     fn toggle_playback(&mut self) {
-        if self.playing {
-            self.mpv.pause();
+        if matches!(self.mpv.state(), PlaybackState::Stopped | PlaybackState::Error) {
+            self.play_playlist_item(self.playlist.current_index);
         } else {
-            self.mpv.play();
+            self.mpv.toggle_pause();
         }
     }
 
@@ -2183,6 +2115,8 @@ impl App {
         self.mpv.stop();
         self.playing = false;
         self.position = 0.0;
+        self.duration = 0.0;
+        self.current_media = None;
     }
 
     fn seek_relative(&mut self, seconds: f64) {
@@ -2199,7 +2133,7 @@ impl App {
     }
 
     fn adjust_volume(&mut self, delta: f32) {
-        let new_vol = (self.volume + delta as f64).clamp(0.0, 200.0);
+        let new_vol = (self.volume + delta as f64).clamp(0.0, 100.0);
         self.mpv.set_volume(new_vol);
         self.flash_osd(&format!("Volume: {:.0}%", new_vol));
     }
@@ -2221,8 +2155,11 @@ impl App {
     }
 
     fn play_playlist_item(&mut self, index: usize) {
-        if let Some(path) = self.playlist.entries.get(index) {
-            self.mpv.load_file(&path.to_string_lossy());
+        if let Some(path) = self.playlist.entries.get(index).cloned() {
+            self.playlist.set_index(index);
+            if !self.mpv.load_file(&path.to_string_lossy()) {
+                self.flash_osd("Não foi possível abrir a mídia");
+            }
         }
     }
 
@@ -2232,9 +2169,17 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
     }
 
+    fn screenshot(&mut self, subtitles: bool) {
+        match self.mpv.take_screenshot(subtitles) {
+            Ok(()) => self.flash_osd("Captura salva"),
+            Err(err) => self.flash_osd(&format!("Erro na captura: {err}")),
+        }
+    }
+
     fn flash_osd(&mut self, text: &str) {
         if self.osd_message.is_some() {
-            self.osd_queue.push(text.to_string());
+            self.osd_message = Some(OsdMessage { text: text.to_string(), start_time: Instant::now() });
+            self.osd_queue.clear();
         } else {
             self.osd_message = Some(OsdMessage {
                 text: text.to_string(),
@@ -2285,6 +2230,8 @@ impl App {
             (Key::ArrowUp, false, false, false) => self.adjust_volume(5.0),
             (Key::ArrowDown, false, false, false) => self.adjust_volume(-5.0),
             (Key::M, false, false, false) => self.toggle_mute(),
+            (Key::Num3, false, true, false) => self.mpv.cycle_audio_track(),
+            (Key::Num3, true, true, false) => self.mpv.cycle_video_track(),
             (Key::V, false, false, false) => {
                 self.mpv.cycle_subtitle();
                 self.flash_osd("Legenda alternada");
@@ -2299,6 +2246,12 @@ impl App {
                 self.mpv.set_speed(new_speed);
                 self.flash_osd(&format_speed(new_speed));
             }
+            (Key::OpenBracket, false, true, false) => self.mpv.set_speed((self.speed - 0.05).max(0.01)),
+            (Key::CloseBracket, false, true, false) => self.mpv.set_speed((self.speed + 0.05).min(100.0)),
+            (Key::J, false, false, false) => { let _ = self.mpv.command(&["add", "audio-delay", "-0.1"]); }
+            (Key::K, false, false, false) => { let _ = self.mpv.command(&["add", "audio-delay", "0.1"]); }
+            (Key::G, false, false, false) => { let _ = self.mpv.command(&["add", "sub-delay", "-0.1"]); }
+            (Key::H, false, false, false) => { let _ = self.mpv.command(&["add", "sub-delay", "0.1"]); }
             (Key::Backspace, false, false, false) => {
                 self.mpv.set_speed(1.0);
                 self.flash_osd("1.00×");
@@ -2306,12 +2259,10 @@ impl App {
             (Key::Period, false, false, false) => self.next_frame(),
             (Key::Comma, false, false, false) => self.mpv.previous_frame(),
             (Key::S, false, false, false) => {
-                self.mpv.take_screenshot(false);
-                self.flash_osd("Captura salva");
+                self.screenshot(false);
             }
             (Key::S, false, true, false) => {
-                self.mpv.take_screenshot(true);
-                self.flash_osd("Captura c/ legenda salva");
+                self.screenshot(true);
             }
             (Key::N, false, false, false) => self.show_nav = !self.show_nav,
             (Key::I, true, false, false) => self.modal = Some(ModalDialog::MediaInfo),
@@ -2348,7 +2299,7 @@ impl eframe::App for App {
         });
 
         for (key, modifiers) in keys {
-            self.handle_key(ctx, key, modifiers);
+            if key == Key::Escape || !ctx.wants_keyboard_input() { self.handle_key(ctx, key, modifiers); }
         }
 
         let dropped: Vec<String> = ctx.input(|i| {
@@ -2372,7 +2323,7 @@ impl eframe::App for App {
                 unsafe { state.destroy(gl) };
             }
         }
-        let _ = self.settings.lock().unwrap().save();
+        if let Err(err) = self.settings.lock().unwrap().save() { tracing::error!("Falha ao salvar: {err}"); }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -2380,20 +2331,12 @@ impl eframe::App for App {
     }
 }
 
-fn parse_hex_color(hex: &str) -> Option<Color32> {
-    let s = hex.trim().strip_prefix('#')?;
-    if s.len() == 6 {
-        let r = u8::from_str_radix(&s[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&s[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&s[4..6], 16).ok()?;
-        Some(Color32::from_rgb(r, g, b))
-    } else if s.len() == 8 {
-        let r = u8::from_str_radix(&s[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&s[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&s[4..6], 16).ok()?;
-        let a = u8::from_str_radix(&s[6..8], 16).ok()?;
-        Some(Color32::from_rgba_unmultiplied(r, g, b, a))
-    } else {
-        None
-    }
+// Register a real egui widget rather than accessing private memory internals.
+fn interact_rect(ctx: &Context, id: Id, rect: Rect, sense: Sense) -> egui::Response {
+    egui::Area::new(id)
+        .order(Order::Background)
+        .movable(false)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| ui.allocate_exact_size(rect.size(), sense).1)
+        .inner
 }

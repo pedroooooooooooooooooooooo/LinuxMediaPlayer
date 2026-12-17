@@ -1,13 +1,7 @@
 //! Linux Media Player - Native Rust media player with MPV backend
 //! Universal Linux media player: hardware acceleration, HDR, passthrough, subtitles
 
-mod config;
-mod core;
-mod media;
-mod mpv_ffi;
-mod subtitle;
-mod ui;
-mod util;
+use linux_media_player::{config, core, ui, util};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -99,15 +93,15 @@ fn main() -> eframe::Result<()> {
     let args = Args::parse();
 
     // Initialize logging
-    let filter = EnvFilter::try_new(&args.log_level).unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = EnvFilter::try_from_default_env().or_else(|_| EnvFilter::try_new(&args.log_level)).unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     // Load settings
-    let settings = Settings::load().unwrap_or_default();
+    let settings = Settings::load().unwrap_or_else(|err| { tracing::warn!("Configuração inválida: {err}"); Settings::default() });
 
     // Create MPV player
     let mpv_player = Arc::new(
-        MpvPlayer::new(settings.clone()).expect("Failed to initialize libmpv"),
+        match MpvPlayer::new(settings.clone()) { Ok(player) => player, Err(err) => { tracing::error!("Failed to initialize libmpv: {err}"); std::process::exit(1); } },
     );
     mpv_player.apply_settings(&settings);
 
@@ -122,9 +116,7 @@ fn main() -> eframe::Result<()> {
         ui::StartupAction::None
     };
 
-    if args.fullscreen {
-        mpv_player.set_fullscreen(true);
-    }
+    let fullscreen = args.fullscreen || settings.playback.start_fullscreen;
     if args.paused {
         mpv_player.pause();
     }
@@ -134,7 +126,8 @@ fn main() -> eframe::Result<()> {
             .with_title("Linux Media Player")
             .with_inner_size([args.width as f32, args.height as f32])
             .with_min_inner_size([640.0, 360.0])
-            .with_decorations(true)
+            .with_decorations(false)
+            .with_fullscreen(fullscreen)
             .with_drag_and_drop(true)
             .with_app_id("org.linuxmediaplayer.Player"),
         renderer: eframe::Renderer::Glow,
@@ -150,6 +143,7 @@ fn main() -> eframe::Result<()> {
             apply_dark_theme(&cc.egui_ctx);
 
             let mut app = ui::App::new(cc, mpv_player, settings);
+            app.set_initial_fullscreen(fullscreen);
             if !initial_media.is_empty() {
                 app.open_paths_or_urls(&initial_media);
             }
@@ -200,20 +194,20 @@ fn apply_dark_theme(ctx: &egui::Context) {
 
     style.visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(0x1e, 0x1e, 0x1e);
     style.visuals.widgets.noninteractive.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x33, 0x33, 0x33));
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x33, 0x33, 0x33));
     style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(0x2a, 0x2a, 0x2a);
     style.visuals.widgets.inactive.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x44, 0x44, 0x44));
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x44, 0x44, 0x44));
     style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(0x3a, 0x3a, 0x3a);
     style.visuals.widgets.hovered.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x55, 0x55, 0x55));
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x55, 0x55, 0x55));
     style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(0x4a, 0x4a, 0x4a);
     style.visuals.widgets.active.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x66, 0x66, 0x66));
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x66, 0x66, 0x66));
 
     style.visuals.selection.bg_fill = egui::Color32::from_rgb(0x00, 0x78, 0xd7);
     style.visuals.selection.stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x00, 0x5a, 0x9e));
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x00, 0x5a, 0x9e));
 
     style.visuals.hyperlink_color = egui::Color32::from_rgb(0x60, 0xc0, 0xff);
     style.visuals.warn_fg_color = egui::Color32::from_rgb(0xff, 0xb8, 0x00);

@@ -30,6 +30,8 @@ pub const MPV_EVENT_SHUTDOWN: c_int = 1;
 pub const MPV_EVENT_LOG_MESSAGE: c_int = 2;
 pub const MPV_EVENT_START_FILE: c_int = 6;
 pub const MPV_EVENT_END_FILE: c_int = 7;
+pub const MPV_END_FILE_REASON_EOF: c_int = 0;
+pub const MPV_END_FILE_REASON_ERROR: c_int = 4;
 pub const MPV_EVENT_FILE_LOADED: c_int = 8;
 pub const MPV_EVENT_TRACKS_CHANGED: c_int = 9;
 pub const MPV_EVENT_IDLE: c_int = 11;
@@ -60,6 +62,12 @@ pub struct mpv_event {
 }
 
 #[repr(C)]
+pub struct mpv_event_end_file {
+    pub reason: c_int,
+    pub error: c_int,
+}
+
+#[repr(C)]
 pub struct mpv_event_property {
     pub name: *const c_char,
     pub format: c_int,
@@ -85,6 +93,8 @@ pub struct mpv_opengl_init_params {
     pub get_proc_address:
         Option<unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char) -> *mut c_void>,
     pub get_proc_address_ctx: *mut c_void,
+    // Legacy libmpv 1.x reads this field; newer versions ignore it.
+    pub extra_exts: *const c_char,
 }
 
 #[repr(C)]
