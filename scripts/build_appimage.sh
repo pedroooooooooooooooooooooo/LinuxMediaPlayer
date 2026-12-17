@@ -7,6 +7,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 ARCH="$(uname -m)"
+command -v cargo >/dev/null || { echo "cargo missing" >&2; exit 1; }
+command -v curl >/dev/null || { echo "curl missing" >&2; exit 1; }
 APP_NAME="LinuxMediaPlayer"
 APP_ID="org.linuxmediaplayer.Player"
 APPDIR="$ROOT_DIR/target/AppDir"
@@ -47,9 +49,14 @@ EXCLUDE_REGEX='^(linux-vdso|ld-linux|libc\.|libm\.|libdl\.|librt\.|libpthread\.|
 
 copy_deps() {
     local target_bin="$1"
-    ldd "$target_bin" | awk '/=> \// {print $3}' | while read -r lib; do
-        local base
-        base="$(basename "$lib")"
+    local deps
+    deps="$(ldd "$target_bin")"
+    if grep -q "not found" <<< "$deps"; then
+        echo "Missing library dependency in $target_bin" >&2
+        echo "$deps" >&2
+        return 1
+    fi
+    printf "%s\n" "$deps" | awk '/=> \// {print $1, $3}' | while read -r base lib; do
         if [[ "$base" =~ $EXCLUDE_REGEX ]]; then
             continue
         fi
@@ -73,7 +80,7 @@ done
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LC_NUMERIC=C
 exec "${HERE}/usr/bin/linux-media-player" "$@"
 EOF

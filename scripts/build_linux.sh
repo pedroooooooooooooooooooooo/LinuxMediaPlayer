@@ -4,6 +4,9 @@
 
 set -euo pipefail
 
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
 echo "=== Linux Media Player - Universal Linux Build ==="
 
 check_cmd() {
@@ -27,7 +30,7 @@ install_deps() {
             libxcb-devel mesa-libGL-devel mesa-libEGL-devel google-noto-sans-fonts
     elif check_cmd pacman; then
         echo "Detected pacman (Arch/Manjaro/EndeavourOS)..."
-        sudo pacman -Sy --needed --noconfirm \
+        sudo pacman -S --needed \
             base-devel pkgconf rust mpv wayland libxkbcommon libx11 \
             libxcb mesa noto-fonts
     elif check_cmd zypper; then
@@ -59,9 +62,19 @@ install_deps() {
     fi
 }
 
-# Only install dependencies if cargo or mpv.pc is missing (or --install-deps was passed)
-if [[ "${1:-}" == "--install-deps" ]] || ! check_cmd cargo || ! pkg-config --exists mpv; then
+# Install dependencies only when explicitly requested.
+if [[ "${1:-}" == "--install-deps" ]]; then
     install_deps
+fi
+if ! check_cmd cargo || ! check_cmd rustc || ! check_cmd pkg-config || ! pkg-config --exists mpv; then
+    echo "Required build dependencies missing. Re-run with --install-deps or install them manually." >&2
+    exit 1
+fi
+rustc_version="$(rustc --version | awk '{print $2}')"
+IFS=. read -r major minor _ <<< "$rustc_version"
+if (( major == 1 && minor < 81 )); then
+    echo "Rust $rustc_version is too old; install a current stable toolchain." >&2
+    exit 1
 fi
 
 echo "Building release binary..."

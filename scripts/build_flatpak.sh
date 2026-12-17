@@ -30,18 +30,26 @@ flatpak install --user -y flathub \
     org.freedesktop.Sdk//24.08 \
     org.freedesktop.Sdk.Extension.rust-stable//24.08
 
-# Vendor Cargo dependencies so flatpak-builder can compile offline
-mkdir -p "$ROOT_DIR/.cargo"
-cleanup_vendor() {
-    rm -rf "$ROOT_DIR/vendor" "$ROOT_DIR/.cargo/config.toml"
-}
-trap cleanup_vendor EXIT
-
+# Prepare an isolated source tree; do not delete user-owned vendor or Cargo config.
+STAGE="$(mktemp -d)"
+trap 'rm -rf -- "$STAGE"' EXIT
+mkdir -p "$STAGE/.cargo"
+cp -a "$ROOT_DIR/src" "$ROOT_DIR/packaging" "$ROOT_DIR/Cargo.toml" "$ROOT_DIR/build.rs" "$ROOT_DIR/LICENSE" "$STAGE/"
+if [[ -f "$ROOT_DIR/Cargo.lock" ]]; then
+    cp "$ROOT_DIR/Cargo.lock" "$STAGE/"
+fi
 echo "Vendoring Cargo crates for offline Flatpak build..."
-cargo vendor "$ROOT_DIR/vendor" > "$ROOT_DIR/.cargo/config.toml"
+(
+    cd "$STAGE"
+    if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
+    cargo vendor --locked vendor > .cargo/config.toml
+)
+MANIFEST="$STAGE/packaging/${APP_ID}.yml"
 
+mkdir -p "$ROOT_DIR/target"
 echo "Running flatpak-builder..."
 flatpak-builder \
+    --state-dir="$ROOT_DIR/target/flatpak-state" \
     --user \
     --force-clean \
     --repo="$REPO_DIR" \
