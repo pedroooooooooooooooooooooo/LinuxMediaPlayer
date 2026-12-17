@@ -7,35 +7,37 @@
 
 **A native, lightweight media player for Linux written in Rust with MPV backend.**
 
-Inspired by K-Lite Codec Pack and MPC-HC, built as a single binary (~15MB) with hardware acceleration for Intel, AMD, and NVIDIA GPUs.
+Inspired by K-Lite Codec Pack and MPC-HC, built as a native executable linked to libmpv with hardware acceleration for Intel, AMD, and NVIDIA GPUs.
 
 ## ✨ Features
 
+Actual codec support and hardware acceleration depend on the installed libmpv and GPU driver. The UI uses the embedded OpenGL renderer, not a standalone Vulkan/DRM output. Some configuration fields are experimental and not exposed in the GUI. Native HDR output and portable packages are not validated yet.
+
 ### 🎬 Video
 - **Hardware Decoding**: VA-API (Intel/AMD), VDPAU (NVIDIA/AMD), CUDA/NVDEC (NVIDIA), Vulkan Video
-- **Video Output**: gpu-next (recommended), gpu, Vulkan, Wayland, X11, DRM
+- **Video Output**: embedded libmpv OpenGL on Wayland/X11
 - **HDR Support**: Tone mapping (Hable, BT.2390, Reinhard, Mobius), peak detection, gamut mapping
 - **High-Quality Scaling**: EWA LanczosSharp, Spline36, Lanczos, Mitchell, Gaussian
 - **Frame Interpolation**: Smooth motion (requires powerful GPU)
-- **Deinterlacing**: YADIF, NNEDI, Bob, Weave
+- **Deinterlacing**: libmpv deinterlacing (availability depends on build)
 - **Color Management**: ICC profiles, automatic detection
 
 ### 🔊 Audio
 - **Passthrough**: AC3, DTS, DTS-HD, TrueHD, Atmos, E-AC3 (bitstream to receiver)
 - **Output**: PipeWire, PulseAudio, JACK, ALSA
 - **Processing**: Normalization, gain, channel mapping, sample rate conversion
-- **10-Band Equalizer**: With presets (Bass Boost, Vocal, Rock, Pop, Jazz, Classical, Electronic)
+- **10-Band Equalizer**: adjustable frequency bands; EQ-enabled audio is processed at 48 kHz to keep all ten bands valid, including low-rate audio sources
 - **Audio Delay**: Fine synchronization control
 
 ### 📝 Subtitles
 - **libass Rendering**: Full ASS/SSA support with complex shaping
-- **Styling**: Font, size, weight, color, border, shadow, spacing
+- **Styling**: Font, size, color, border, shadow, spacing
 - **Positioning**: Margins, alignment (9 positions), scaling
 - **Advanced**: RTL/bidirectional text, line breaks, justification
 - **External Files**: Auto-load, manual add, encoding detection
 
 ### ⌨️ Controls
-- **MPV-style Shortcuts**: Space (play/pause), arrows (seek), +/- (volume), etc.
+- **MPV-style Shortcuts**: Space (play/pause), left/right (seek), up/down (volume), etc.
 - **Frame Stepping**: `.` (next), `,` (previous)
 - **Speed Control**: `[`/`]` (0.1x steps), `{`/`}` (0.05x), Backspace (reset)
 - **Track Cycling**: `#` (audio), `V` (subtitle), `Ctrl+#` (video)
@@ -51,12 +53,12 @@ Inspired by K-Lite Codec Pack and MPC-HC, built as a single binary (~15MB) with 
 
 ## 📦 Installation
 
-### Pre-built Binary (Recommended)
+### Pre-built Binary (when a release is available)
 ```bash
 # Download latest release
 wget https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/releases/latest/download/LinuxMediaPlayer-x86_64.AppImage
-chmod +x linux-media-player
-./linux-media-player
+chmod +x LinuxMediaPlayer-x86_64.AppImage
+./LinuxMediaPlayer-x86_64.AppImage
 ```
 
 ### From Source (Universal Linux — Debian/Ubuntu, Fedora, Arch, openSUSE, Void, Alpine)
@@ -139,12 +141,11 @@ Drag media files or folders onto the player window to add to playlist.
 
 Settings stored in `~/.config/linux-media-player/settings.json`.
 
-### Key Settings (via Preferences `Ctrl+,`)
+### Settings (some options are JSON-only; Preferences: `Ctrl+,`)
 
 #### Video
-- **Hardware Decoder**: auto / vaapi / vdpau / cuda / nvdec / none
-- **Video Output**: gpu-next / gpu / vulkan / wayland / x11
-- **GPU API**: auto / vulkan / opengl
+- **Hardware Decoder**: auto / vaapi / vdpau / nvdec / no
+- **Video Output**: embedded OpenGL (fixed)
 - **Tone Mapping**: clip / mobius / reinhard / hable / bt.2390
 - **Scaling**: ewa_lanczossharp / spline36 / lanczos / mitchell
 - **Interpolation**: On/Off (motion smoothing)
@@ -152,12 +153,12 @@ Settings stored in `~/.config/linux-media-player/settings.json`.
 #### Audio
 - **Output**: auto / pipewire / pulse / jack / alsa
 - **Passthrough**: Enable/disable per codec (AC3, DTS, TrueHD, Atmos, E-AC3)
-- **Equalizer**: 10-band with presets
+- **Equalizer**: 10 adjustable bands
 - **Normalization**: Volume leveling
 
 #### Subtitles
 - **Font**: Noto Sans (recommended for Unicode)
-- **Size/Weight/Color**: Fully customizable
+- **Size/Color**: Fully customizable
 - **Border/Shadow**: Size, color, offset
 - **Position**: Margins, alignment
 
@@ -209,11 +210,10 @@ cargo run --features "wayland,x11" -- video.mp4
 ```bash
 ./scripts/build_linux.sh
 # Or manually:
-cargo build --release --features "wayland,x11" \
-    -C opt-level=3 -C lto=thin -C codegen-units=1 -C strip=true
+cargo build --release --features "wayland,x11"
 ```
 
-### Cross-compilation (from Linux to other architectures)
+### Cross-compilation (requires target linker and target libmpv development files)
 ```bash
 # For ARM64 (Raspberry Pi 4, etc.)
 rustup target add aarch64-unknown-linux-gnu
@@ -264,7 +264,7 @@ cargo test
 ### Code Quality
 ```bash
 cargo fmt
-cargo clippy -- -D warnings
+cargo clippy --all-targets
 ```
 
 ### Debug Logging
