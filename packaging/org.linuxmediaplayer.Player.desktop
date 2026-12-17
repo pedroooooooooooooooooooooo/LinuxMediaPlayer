@@ -12,7 +12,7 @@ Terminal=false
 Categories=AudioVideo;Player;Video;Audio;
 MimeType=video/mp4;video/x-matroska;video/x-msvideo;video/quicktime;video/x-flv;video/mpeg;video/webm;audio/mpeg;audio/flac;audio/ogg;audio/x-wav;audio/aac;audio/mp4;audio/x-ms-wma;application/vnd.rn-realmedia;application/ogg;application/x-extension-mp4;audio/x-matroska;application/x-mpegURL;audio/x-scpls;audio/x-ms-asx;
 StartupNotify=true
-StartupWMClass=linux-media-player
+StartupWMClass=org.linuxmediaplayer.Player
 
 Actions=OpenFile;OpenFolder;OpenURL;
 

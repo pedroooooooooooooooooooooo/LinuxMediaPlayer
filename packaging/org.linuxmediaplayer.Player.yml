@@ -41,6 +41,8 @@ modules:
   - name: libplacebo
     buildsystem: meson
     config-opts:
+      # The SDK default lib64 is not searched by downstream pkg-config.
+      - --libdir=lib
       - -Dvulkan=enabled
       - -Dopengl=enabled
       - -Dtests=false
@@ -53,6 +55,7 @@ modules:
   - name: mpv
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - -Dlibmpv=true
       - -Dcplayer=false
       - -Dtests=false
@@ -72,7 +75,7 @@ modules:
         CARGO_HOME: /run/build/linux-media-player/cargo
         CARGO_NET_OFFLINE: 'true'
     build-commands:
-      - cargo build --release --offline --features "wayland,x11"
+      - cargo build --release --offline --locked --features "wayland,x11"
       - install -Dm755 target/release/linux-media-player /app/bin/linux-media-player
       - install -Dm644 packaging/org.linuxmediaplayer.Player.desktop /app/share/applications/org.linuxmediaplayer.Player.desktop
       - install -Dm644 packaging/org.linuxmediaplayer.Player.svg /app/share/icons/hicolor/scalable/apps/org.linuxmediaplayer.Player.svg
