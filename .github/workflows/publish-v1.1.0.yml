@@ -1,0 +1,53 @@
+name: Publish LinuxMediaPlayer v1.1.0
+
+on:
+  push:
+    branches: [ "release/v1.1.0" ]
+    paths: [ ".github/workflows/publish-v1.1.0.yml" ]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_RUN: "50352653822"
+      EXPECTED_SHA: "14428bee49432a97cdf1c820e140c6faa9a7b759"
+    steps:
+      - name: Verify source and wait for successful main build
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run view "$BUILD_RUN" --json headSha,headBranch,event | jq -e --arg sha "$EXPECTED_SHA" '.headSha == $sha and .headBranch == "main" and .event == "push"'
+          gh run watch "$BUILD_RUN" --exit-status --interval 15
+          gh run view "$BUILD_RUN" --json conclusion | jq -e '.conclusion == "success"'
+      - name: Download validated packages
+        uses: actions/download-artifact@v4
+        with:
+          run-id: "50352653822"
+          github-token: ${{ github.token }}
+          path: artifacts
+      - name: Publish exact tested commit and its packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t appimages < <(find artifacts -type f -name '*.AppImage' | sort)
+          mapfile -t flatpaks < <(find artifacts -type f -name '*.flatpak' | sort)
+          [[ ${#appimages[@]} -eq 1 && ${#flatpaks[@]} -eq 1 ]]
+          test -s "${appimages[0]}"
+          test -s "${flatpaks[0]}"
+          # Never overwrite a pre-existing version.
+          if gh api "repos/$GH_REPO/git/ref/tags/v1.1.0" >/dev/null 2>&1; then
+            echo "Tag v1.1.0 already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create v1.1.0 "${appimages[0]}" "${flatpaks[0]}" \
+            --target "$EXPECTED_SHA" \
+            --title "LinuxMediaPlayer v1.1.0 — Cinema em Casa" \
+            --notes "Atualização de cinema em casa: modo Filme com HDR para SDR, correção da orientação de vídeo, melhorias na aceleração por hardware, controles avançados de áudio, legendas, configurações MPV e retomada. Pacotes AppImage e Flatpak x86_64 produzidos pela compilação testada da main. A compatibilidade com GPU e HDMI físicos depende do equipamento."
+          gh release view v1.1.0 --json tagName,url,assets
