@@ -34,6 +34,18 @@ struct Args {
     #[arg(long, num_args = 0..=1, default_missing_value = "")]
     open_url: Option<String>,
 
+    /// Experimental Vulkan UI and native MPV Vulkan video window
+    #[arg(long, conflicts_with = "opengl")]
+    vulkan: bool,
+
+    /// Use the stable embedded OpenGL renderer, overriding saved preferences
+    #[arg(long, conflicts_with = "vulkan")]
+    opengl: bool,
+
+    /// Allow a software Vulkan adapter for testing (not recommended for films)
+    #[arg(long, requires = "vulkan")]
+    vulkan_software: bool,
+
     /// Start in fullscreen
     #[arg(long)]
     fullscreen: bool,
@@ -99,9 +111,12 @@ fn main() -> eframe::Result<()> {
     // Load settings
     let settings = Settings::load().unwrap_or_else(|err| { tracing::warn!("Configuração inválida: {err}"); Settings::default() });
 
+    let vulkan = args.vulkan || (!args.opengl && settings.video.gpu_api == "vulkan");
+    let allow_software = args.vulkan_software;
+
     // Create MPV player
     let mpv_player = Arc::new(
-        match MpvPlayer::new(settings.clone()) { Ok(player) => player, Err(err) => { tracing::error!("Failed to initialize libmpv: {err}"); std::process::exit(1); } },
+        match MpvPlayer::new_with_renderer(settings.clone(), vulkan, allow_software) { Ok(player) => player, Err(err) => { tracing::error!("Failed to initialize libmpv: {err}"); std::process::exit(1); } },
     );
     mpv_player.apply_settings(&settings);
 
@@ -121,23 +136,41 @@ fn main() -> eframe::Result<()> {
         mpv_player.pause();
     }
 
-    let native_options = eframe::NativeOptions {
+    let mut native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Linux Media Player")
             .with_inner_size([args.width as f32, args.height as f32])
             .with_min_inner_size([640.0, 360.0])
             .with_decorations(false)
-            .with_fullscreen(fullscreen)
+            .with_fullscreen(fullscreen && !vulkan)
             .with_drag_and_drop(true)
             .with_app_id("org.linuxmediaplayer.Player"),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
 
+    if vulkan {
+        use eframe::{egui_wgpu::WgpuSetupCreateNew, wgpu};
+        let mut setup = WgpuSetupCreateNew::default();
+        setup.instance_descriptor.backends = wgpu::Backends::VULKAN;
+        setup.power_preference = wgpu::PowerPreference::LowPower;
+        native_options.renderer = eframe::Renderer::Wgpu;
+        native_options.wgpu_options.wgpu_setup = setup.into();
+    }
+
     eframe::run_native(
         "Linux Media Player",
         native_options,
         Box::new(move |cc| {
+            if vulkan {
+                let state = cc.wgpu_render_state.as_ref().ok_or("Vulkan GUI device unavailable")?;
+                let adapter = state.adapter.get_info();
+                if adapter.backend != eframe::wgpu::Backend::Vulkan ||
+                    (!allow_software && adapter.device_type == eframe::wgpu::DeviceType::Cpu) {
+                    return Err("Vulkan GPU unavailable. Restart with --opengl; use --vulkan-software only for tests.".into());
+                }
+                tracing::info!("Vulkan GUI initialized: {} ({:?}, {:?})", adapter.name, adapter.backend, adapter.device_type);
+            }
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             setup_fonts(&cc.egui_ctx);
             apply_dark_theme(&cc.egui_ctx);
