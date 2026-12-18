@@ -156,6 +156,7 @@ struct LayoutRects {
 enum ModalDialog {
     OpenUrl { input: String },
     Preferences,
+    MpvOptions(crate::mpv_config::Editor),
     MediaInfo,
     CodecInfo,
     Statistics,
@@ -951,6 +952,10 @@ impl App {
                         6 => {
                             if ui.button("Preferências... (Ctrl+,)").clicked() {
                                 self.modal = Some(ModalDialog::Preferences);
+                                close_menu = true;
+                            }
+                            if ui.button("Configurações do MPV...").clicked() {
+                                self.open_mpv_options();
                                 close_menu = true;
                             }
                         }
@@ -1843,6 +1848,13 @@ impl App {
         }
     }
 
+    fn open_mpv_options(&mut self) {
+        match crate::mpv_config::Editor::open(&self.mpv) {
+            Ok(editor) => self.modal = Some(ModalDialog::MpvOptions(editor)),
+            Err(err) => self.flash_osd(&format!("Erro ao abrir mpv.conf: {err}")),
+        }
+    }
+
     fn draw_modal(&mut self, ctx: &Context) {
         let Some(modal) = self.modal.clone() else {
             return;
@@ -1888,6 +1900,13 @@ impl App {
                     .default_width(440.0)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .show(ctx, |ui| {
+                        if ui.button("Configurações do MPV (avançadas)...").clicked() {
+                            match crate::mpv_config::Editor::open(&self.mpv) {
+                                Ok(editor) => next_modal = Some(ModalDialog::MpvOptions(editor)),
+                                Err(err) => self.flash_osd(&format!("Erro ao abrir mpv.conf: {err}")),
+                            }
+                        }
+                        ui.small("Opções explícitas no mpv.conf têm prioridade sobre estas preferências.");
                         let mut settings = self.settings.lock().unwrap();
                         ui.heading("Vídeo");
                         ui.horizontal(|ui| {
@@ -1943,6 +1962,19 @@ impl App {
                             }
                         });
                     });
+            }
+            ModalDialog::MpvOptions(mut editor) => {
+                let width = (ctx.screen_rect().width() - 48.0).clamp(300.0, 720.0);
+                let mut close = false;
+                egui::Window::new("Configurações do MPV")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .default_width(width)
+                    .max_size(Vec2::new(width, (ctx.screen_rect().height() - 24.0).max(180.0)))
+                    .vscroll(true)
+                    .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                    .show(ctx, |ui| { close = editor.show(ui, &self.mpv); });
+                next_modal = if close { None } else { Some(ModalDialog::MpvOptions(editor)) };
             }
             ModalDialog::MediaInfo | ModalDialog::CodecInfo | ModalDialog::Statistics => {
                 let title = match modal {

@@ -141,6 +141,29 @@ Drag media files or folders onto the player window to add to playlist.
 
 Settings stored in `~/.config/linux-media-player/settings.json`.
 
+### Visual MPV configuration
+
+Open **Preferências (Ctrl+,) → Configurações do MPV (avançadas)**.
+Browse six categories or search by the option name. Use **Padrão** to remove
+an override, **Ligado/Desligado** for switches, or choose a preset value.
+**Salvar e aplicar** writes the standard `option=value` entries to
+`~/.config/linux-media-player/mpv.conf` (under the app's XDG config directory,
+including its Flatpak sandbox when applicable). Existing comments, unknown
+options and profiles are preserved. The previous file is backed up with a
+unique `.bak` name. Only the supported global options are executed; arbitrary
+includes, script loading, profiles and output-renderer changes are not executed.
+Advanced overrides take priority over the ordinary JSON preferences.
+
+The editor shows the current value reported by libmpv and tries applying changed
+explicit values immediately; some options require restarting the app or reopening
+media. Restoring a default requires restarting. Availability and actual rendering
+effects depend on libmpv, GPU, and the embedded renderer.
+
+Use **Importar do MPV original** to copy recognized global options from
+`~/.config/mpv/mpv.conf` into the draft; saving never modifies standalone MPV.
+Cancel discards changes that have not been saved.
+
+
 ### Settings (some options are JSON-only; Preferences: `Ctrl+,`)
 
 #### Video

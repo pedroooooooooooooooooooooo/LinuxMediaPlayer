@@ -232,6 +232,17 @@ impl MpvPlayer {
             }
         }
 
+        // App-local mpv.conf overrides ordinary settings for supported global options.
+        match crate::mpv_config::load_overrides() {
+            Ok(options) => for (key, value) in options {
+                match player.try_set_option_str(&key, &value) {
+                    Ok(()) => info!("mpv.conf: accepted {key}={value}"),
+                    Err(err) => warn!("mpv.conf: {key}={value} not accepted: {err}"),
+                }
+            },
+            Err(err) => warn!("Unable to read mpv.conf: {err}"),
+        }
+
         let init_rc = unsafe { mpv_initialize(raw_handle) };
         if init_rc < 0 {
             return Err(format!("mpv_initialize failed: {}", mpv_err_str(init_rc)).into());
@@ -664,13 +675,30 @@ impl MpvPlayer {
     // --- Low-level property & command helpers ---
 
     fn set_option_str(&self, name: &str, val: &str) {
-        let Ok(c_name) = CString::new(name) else { return };
-        let Ok(c_val) = CString::new(val) else { return };
+        if let Err(err) = self.try_set_option_str(name, val) {
+            debug!("mpv_set_option_string({name}={val}) skipped: {err}");
+        }
+    }
+
+    fn try_set_option_str(&self, name: &str, val: &str) -> Result<(), String> {
+        let c_name = CString::new(name).map_err(|err| err.to_string())?;
+        let c_val = CString::new(val).map_err(|err| err.to_string())?;
         let guard = self.handle.lock().unwrap();
         let rc = unsafe { mpv_set_option_string(guard.0, c_name.as_ptr(), c_val.as_ptr()) };
-        if rc < 0 {
-            debug!("mpv_set_option_string({}={}) skipped: {}", name, val, mpv_err_str(rc));
-        }
+        if rc < 0 { Err(mpv_err_str(rc)) } else { Ok(()) }
+    }
+
+    pub(crate) fn config_value(&self, name: &str) -> Option<String> {
+        let guard = self.handle.lock().unwrap();
+        unsafe { Self::get_string_raw(guard.0, &format!("options/{name}")) }
+    }
+
+    pub(crate) fn apply_config_value(&self, name: &str, value: &str) -> Result<(), String> {
+        let name = CString::new(format!("options/{name}")).map_err(|err| err.to_string())?;
+        let value = CString::new(value).map_err(|err| err.to_string())?;
+        let guard = self.handle.lock().unwrap();
+        let rc = unsafe { mpv_set_property_string(guard.0, name.as_ptr(), value.as_ptr()) };
+        if rc < 0 { Err(mpv_err_str(rc)) } else { Ok(()) }
     }
 
     fn observe_property(&self, name: &str, format: c_int, id: u64) {
@@ -959,13 +987,16 @@ impl MpvPlayer {
     }
 
     pub fn apply_settings(&self, settings: &Settings) {
+        // Preserve explicit app-local mpv.conf overrides when normal preferences
+        // are applied, including the call immediately after startup.
+        let overrides = crate::mpv_config::load_overrides().unwrap_or_default();
         // Keep the embedded renderer and application-managed playlist intact.
         for arg in settings.mpv_args() {
             if let Some((key, value)) = arg.strip_prefix("--").and_then(|s| s.split_once('=')) {
                 if matches!(key, "vo" | "gpu-api" | "gpu-context" | "shuffle" | "loop-file" | "loop-playlist" | "speed") {
                     continue;
                 }
-                self.set_property_str(key, value);
+                if !overrides.contains_key(key) { self.set_property_str(key, value); }
             }
         }
     }

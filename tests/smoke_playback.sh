@@ -13,8 +13,15 @@ WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
 mkdir -p "$WORK/config/linux-media-player"
 cat > "$WORK/config/linux-media-player/settings.json" <<'JSON'
-{"video":{"hwdec":"no","video_sync":"audio"},"audio":{"ao":"null","audio_passthrough":false},"playback":{"loop_file":false,"loop_playlist":false}}
+{"video":{"hwdec":"auto","video_sync":"audio"},"audio":{"ao":"null","audio_passthrough":false},"playback":{"loop_file":false,"loop_playlist":false}}
 JSON
+# The app-specific mpv.conf must override the JSON preferences at initialization.
+cat > "$WORK/config/linux-media-player/mpv.conf" <<'CONF'
+# Safe options for software rendering
+hwdec=no
+audio-pitch-correction=yes
+sub-visibility=no
+CONF
 ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x240:rate=24 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 3 -c:v mpeg4 -c:a aac -y "$WORK/video.mp4"
 ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440:sample_rate=48000 -t 3 -y "$WORK/audio.wav"
 printf '1\n00:00:00,000 --> 00:00:02,500\nSmoke test\n' > "$WORK/video.srt"
@@ -26,6 +33,9 @@ for media in video.mp4 audio.wav; do
     cat "$WORK/$media.log"
     # Application must remain running until timeout, not terminate/crash early.
     [[ "$rc" == 124 ]] || { echo "Unexpected exit status $rc" >&2; exit 1; }
+    grep -q 'mpv.conf: accepted hwdec=no' "$WORK/$media.log"
+    grep -q 'mpv.conf: accepted audio-pitch-correction=yes' "$WORK/$media.log"
+    grep -q 'mpv.conf: accepted sub-visibility=no' "$WORK/$media.log"
     grep -q 'libmpv file-loaded event' "$WORK/$media.log"
     if grep -q 'libmpv playback failed:' "$WORK/$media.log"; then
         echo "Playback error detected" >&2; exit 1
