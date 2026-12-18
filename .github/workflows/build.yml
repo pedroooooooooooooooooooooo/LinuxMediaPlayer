@@ -50,6 +50,9 @@ jobs:
       - name: Playback smoke test (Xvfb / software OpenGL)
         run: bash tests/smoke_playback.sh
 
+      - name: Verify video orientation and 4K HDR playback
+        run: bash tests/test_video_orientation.sh
+
       - name: Build AppImage
         run: |
           chmod +x scripts/build_appimage.sh

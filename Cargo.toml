@@ -16,7 +16,7 @@ eframe = { version = "0.31", default-features = false, features = [
     "persistence",
 ] }
 egui = "0.31"
-egui_extras = "0.31"
+raw-window-handle = "0.6"
 
 # Serialization for settings
 serde = { version = "1.0", features = ["derive"] }

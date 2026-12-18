@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext as _};
+use raw_window_handle::HasDisplayHandle as _;
 
 use crate::config::{Settings, SharedSettings};
 use crate::core::{MediaInfo, MpvPlayer, PlaybackState, PlayerEvent};
@@ -20,9 +21,9 @@ use crate::media::{
 };
 use crate::util::{format_file_size, format_speed, format_time, get_media_files_in_dir};
 
-const CONTROLS_HEIGHT: f32 = 52.0;
-const SEEKBAR_HEIGHT: f32 = 14.0;
-const STATUS_HEIGHT: f32 = 28.0;
+const CONTROLS_HEIGHT: f32 = 42.0;
+const SEEKBAR_HEIGHT: f32 = 12.0;
+const STATUS_HEIGHT: f32 = 24.0;
 const PLAYLIST_WIDTH: f32 = 320.0;
 const OSD_FADE_TIME: f32 = 2.5;
 
@@ -51,6 +52,7 @@ struct MpvGlState {
     tex: Option<glow::Texture>,
     width: i32,
     height: i32,
+    ready: bool,
 }
 
 impl Default for MpvGlState {
@@ -60,6 +62,7 @@ impl Default for MpvGlState {
             tex: None,
             width: 0,
             height: 0,
+            ready: false,
         }
     }
 }
@@ -73,6 +76,7 @@ impl MpvGlState {
             return self.fbo;
         }
 
+        self.ready = false;
         if let Some(old_fbo) = self.fbo.take() {
             gl.delete_framebuffer(old_fbo);
         }
@@ -136,6 +140,7 @@ impl MpvGlState {
         }
         self.width = 0;
         self.height = 0;
+        self.ready = false;
     }
 }
 
@@ -163,7 +168,6 @@ enum ModalDialog {
     Shortcuts,
     About,
     Equalizer,
-    ColorControls,
 }
 
 pub struct App {
@@ -197,11 +201,6 @@ pub struct App {
     drag_target: Option<f64>,
     hover_seek: Option<f64>,
 
-    // Color controls
-    brightness: f32,
-    contrast: f32,
-    saturation: f32,
-    hue: f32,
 
     // Animation & OSD
     anim_time: f32,
@@ -223,7 +222,7 @@ impl App {
         settings: Settings,
     ) -> Self {
         if let Some(gpa) = cc.get_proc_address {
-            if let Err(err) = mpv.init_render(&cc.egui_ctx, gpa) {
+            if let Err(err) = mpv.init_render(&cc.egui_ctx, gpa, cc.display_handle().ok().map(|h| h.as_raw())) {
                 tracing::warn!("Could not initialize MPV OpenGL render context: {err}");
             }
         } else {
@@ -256,10 +255,6 @@ impl App {
             drag_was_playing: false,
             drag_target: None,
             hover_seek: None,
-            brightness: 0.0,
-            contrast: 1.0,
-            saturation: 1.0,
-            hue: 0.0,
             anim_time: 0.0,
             last_frame: Instant::now(),
             osd_message: None,
@@ -403,10 +398,12 @@ impl App {
         for event in self.mpv.poll_events() {
             match event {
                 PlayerEvent::StartFile => {
+                    self.gl_state.lock().unwrap().ready = false;
                     self.playing = true;
                     self.flash_osd("▶ Reproduzindo");
                 }
                 PlayerEvent::EndFile { eof, error } => {
+                    self.gl_state.lock().unwrap().ready = false;
                     self.playing = false;
                     self.position = 0.0;
                     self.current_media = None;
@@ -452,9 +449,9 @@ impl App {
         self.speed = info.speed;
 
         if self.playing {
-            ctx.request_repaint_after(Duration::from_millis(16));
+            ctx.request_repaint_after(Duration::from_millis(200));
         } else {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
 
@@ -831,6 +828,52 @@ impl App {
         }
     }
 
+    fn toggle_film_mode(&mut self) {
+        let mut settings = self.settings.lock().unwrap().clone();
+        let enabled = !settings.video.film_mode;
+        settings.video.film_mode = enabled;
+        if let Err(err) = settings.save() {
+            self.flash_osd(&format!("Não foi possível salvar: {err}"));
+            return;
+        }
+        *self.settings.lock().unwrap() = settings;
+        match self.mpv.set_film_mode(enabled) {
+            Ok(()) => self.flash_osd(if enabled { "Modo Filme ativado" } else { "Modo Filme desativado" }),
+            Err(err) => {
+                tracing::warn!("Modo Filme: {err}");
+                self.flash_osd("Modo salvo. Reinicie para aplicar todas as opções.");
+            }
+        }
+    }
+
+    fn draw_tracks(&self, ui: &mut egui::Ui, kind: &str) -> bool {
+        let tracks = self.mpv.media_info().track_list;
+        let mut clicked = false;
+        if kind == "sub" && ui.selectable_label(!tracks.iter().any(|t| t.track_type == kind && t.selected), "Sem legenda").clicked() {
+            let _ = self.mpv.command(&["set", "sid", "no"]);
+            clicked = true;
+        }
+        let mut count = 0;
+        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+            for t in tracks.iter().filter(|t| t.track_type == kind) {
+                count += 1;
+                let title: String = t.title.chars().take(44).collect();
+                let label = format!("#{}  {}  {}  {}", t.id, t.lang, t.codec, title);
+                if ui.selectable_label(t.selected, label.trim()).clicked() {
+                    match kind {
+                        "audio" => self.mpv.set_audio_track(t.id),
+                        "video" => self.mpv.set_video_track(t.id),
+                        "sub" => self.mpv.set_subtitle_track(t.id),
+                        _ => {}
+                    }
+                    clicked = true;
+                }
+            }
+        });
+        if count == 0 { ui.weak("Nenhuma faixa disponível"); }
+        clicked
+    }
+
     fn draw_dropdown_menu(&mut self, ctx: &Context, layout: &LayoutRects) {
         let Some(menu_idx) = self.active_menu else {
             return;
@@ -894,6 +937,9 @@ impl App {
                             }
                         }
                         2 => {
+                            ui.menu_button("Faixas de áudio", |ui| {
+                                close_menu |= self.draw_tracks(ui, "audio");
+                            });
                             if ui.button("Alternar Faixa de Áudio (#)").clicked() {
                                 self.mpv.cycle_audio_track();
                                 close_menu = true;
@@ -912,10 +958,14 @@ impl App {
                                 self.toggle_fullscreen(ctx);
                                 close_menu = true;
                             }
-                            if ui.button("Controles de Cor...").clicked() {
-                                self.modal = Some(ModalDialog::ColorControls);
+                            let film = self.settings.lock().unwrap().video.film_mode;
+                            if ui.selectable_label(film, "Modo Filme (HDR → SDR)").clicked() {
+                                self.toggle_film_mode();
                                 close_menu = true;
                             }
+                            ui.menu_button("Faixas de vídeo", |ui| {
+                                close_menu |= self.draw_tracks(ui, "video");
+                            });
                             if ui.button("Captura de Tela (S)").clicked() {
                                 self.screenshot(false);
                                 close_menu = true;
@@ -926,6 +976,9 @@ impl App {
                                 self.spawn_subtitle_dialog();
                                 close_menu = true;
                             }
+                            ui.menu_button("Faixas de legenda", |ui| {
+                                close_menu |= self.draw_tracks(ui, "sub");
+                            });
                             if ui.button("Alternar Legenda (V)").clicked() {
                                 self.mpv.cycle_subtitle();
                                 close_menu = true;
@@ -1015,7 +1068,9 @@ impl App {
                         if let Some(fbo) = state.ensure_target(gl, vw, vh) {
                             let fbo_id = fbo.0.get() as i32;
                             let target_fbo = glow_painter.intermediate_fbo();
-                            if !mpv.render_to_fbo(fbo_id, vw, vh, false) {
+                            let force = !state.ready;
+                            if mpv.render_to_fbo(fbo_id, vw, vh, force) { state.ready = true; }
+                            if !state.ready {
                                 gl.bind_framebuffer(glow::FRAMEBUFFER, target_fbo);
                                 return;
                             }
@@ -1264,6 +1319,7 @@ impl App {
         let cy = rect.center().y;
         let base_active = self.modal.is_none() && self.active_menu.is_none();
 
+        let button_step = ((rect.width() - 270.0) / 8.0).clamp(24.0, 42.0);
         let buttons = [
             if self.playing { "⏸" } else { "▶" },
             "⏹",
@@ -1277,8 +1333,8 @@ impl App {
 
         for (i, icon) in buttons.iter().enumerate() {
             let br = Rect::from_min_size(
-                Pos2::new(rect.left() + 12.0 + i as f32 * 42.0, cy - 17.0),
-                Vec2::new(38.0, 34.0),
+                Pos2::new(rect.left() + 8.0 + i as f32 * button_step, cy - 17.0),
+                Vec2::new(button_step - 2.0, 34.0),
             );
             let resp = interact_rect(ctx, Id::new(("ctrl_btn", i)), br, Sense::click());
             if resp.hovered() {
@@ -1305,6 +1361,21 @@ impl App {
                     7 => self.spawn_file_dialog(),
                     _ => {}
                 }
+            }
+        }
+
+        let film = self.settings.lock().unwrap().video.film_mode;
+        let film_left = rect.left() + 12.0 + 8.0 * button_step;
+        let film_rect = Rect::from_min_size(Pos2::new(film_left, cy - 12.0), Vec2::new(108.0, 24.0));
+        if film_rect.right() <= rect.right() - 160.0 {
+            let resp = interact_rect(ctx, Id::new("film_mode"), film_rect, Sense::click());
+            painter.rect_filled(film_rect, 3.0, if film { Color32::from_rgb(0x00, 0x68, 0xb9) } else { Color32::from_rgb(0x2b, 0x2b, 0x2b) });
+            painter.text(film_rect.center(), Align2::CENTER_CENTER,
+                if film { "Filme: ligado" } else { "Filme: desligado" },
+                FontId::proportional(11.5), Color32::WHITE);
+            if resp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
+            if resp.on_hover_text("Modo Filme: conversão leve de HDR para SDR, sem filtros de imagem.").clicked() && base_active {
+                self.toggle_film_mode();
             }
         }
 
@@ -1434,47 +1505,37 @@ impl App {
             col,
         );
 
-        let mut x = rect.left() + 145.0;
-
-        if let Some(ref media) = self.current_media {
-            let badges = [
-                if media.width > 0 {
-                    Some(format!("{}x{}", media.width, media.height))
-                } else {
-                    None
-                },
-                if !media.video_codec.is_empty() {
-                    Some(media.video_codec.clone())
-                } else {
-                    None
-                },
-                if !media.audio_codec.is_empty() {
-                    Some(media.audio_codec.clone())
-                } else {
-                    None
-                },
-            ];
-            for badge in badges.into_iter().flatten() {
-                let g = painter.layout_no_wrap(badge, font.clone(), col);
-                painter.galley(Pos2::new(x, cy - g.size().y * 0.5), g.clone(), col);
-                x += g.size().x + 12.0;
+        let time_text = format!("{} / {}  ({})", format_time(self.position), format_time(self.duration), format_speed(self.speed));
+        let time_width = painter.layout_no_wrap(time_text.clone(), font.clone(), col).size().x;
+        let max_x = rect.right() - 24.0 - time_width;
+        let mut x = rect.left() + painter.layout_no_wrap(state.to_string(), font.clone(), col).size().x + 28.0;
+        if self.current_media.is_some() {
+            let info = self.mpv.media_info();
+            let mut badges = Vec::new();
+            if info.width > 0 {
+                let active = !matches!(info.hwdec_active.as_str(), "" | "no" | "none");
+                badges.push((if active { format!("GPU: {}", info.hwdec_active) } else { "CPU".to_string() },
+                    if active { Color32::from_rgb(0x60, 0xc0, 0xff) } else { col }));
+                badges.push((format!("{}x{}", info.width, info.height), col));
+                if let Some(track) = info.track_list.iter().find(|t| t.track_type == "video" && t.selected) {
+                    badges.push((track.codec.to_uppercase(), col));
+                }
+                if self.settings.lock().unwrap().video.film_mode && crate::video_policy::is_hdr(&info.transfer) {
+                    badges.push(("HDR → SDR".to_string(), col));
+                }
+            }
+            if let Some(track) = info.track_list.iter().find(|t| t.track_type == "audio" && t.selected) {
+                badges.push((track.codec.to_uppercase(), col));
+            }
+            for (badge, color) in badges {
+                let g = painter.layout_no_wrap(badge, font.clone(), color);
+                let size = g.size();
+                if x + size.x > max_x { break; }
+                painter.galley(Pos2::new(x, cy - size.y * 0.5), g, color);
+                x += size.x + 12.0;
             }
         }
 
-        let hwdec = self.mpv.media_info().hwdec_active;
-        if !hwdec.is_empty() && hwdec != "no" {
-            let badge = format!("HW: {}", hwdec);
-            let hw_col = Color32::from_rgb(0x60, 0xc0, 0xff);
-            let g = painter.layout_no_wrap(badge, font.clone(), hw_col);
-            painter.galley(Pos2::new(x, cy - g.size().y * 0.5), g, hw_col);
-        }
-
-        let time_text = format!(
-            "{} / {}  ({})",
-            format_time(self.position),
-            format_time(self.duration),
-            format_speed(self.speed)
-        );
         painter.text(
             Pos2::new(rect.right() - 12.0, cy),
             Align2::RIGHT_CENTER,
@@ -1734,6 +1795,7 @@ impl App {
         if let Some(ref osd) = self.osd_message {
             let elapsed = osd.start_time.elapsed().as_secs_f32();
             if elapsed < OSD_FADE_TIME {
+                ctx.request_repaint_after(Duration::from_millis(100));
                 let fade = (1.0 - ((elapsed - 2.0) / 0.5).clamp(0.0, 1.0)).clamp(0.0, 1.0);
                 let alpha = (190.0 * fade) as u8;
                 let font_size = self.settings.lock().unwrap().ui.font_size as f32 + 6.0;
@@ -1906,7 +1968,7 @@ impl App {
                                 Err(err) => self.flash_osd(&format!("Erro ao abrir mpv.conf: {err}")),
                             }
                         }
-                        ui.small("Opções explícitas no mpv.conf têm prioridade sobre estas preferências.");
+                        ui.small("mpv.conf tem prioridade nas opções comuns. O perfil leve é protegido.");
                         let mut settings = self.settings.lock().unwrap();
                         ui.heading("Vídeo");
                         ui.horizontal(|ui| {
@@ -1914,23 +1976,13 @@ impl App {
                             egui::ComboBox::from_id_salt("hwdec_combo")
                                 .selected_text(&settings.video.hwdec)
                                 .show_ui(ui, |ui| {
-                                    for opt in ["auto", "auto-safe", "vaapi", "vdpau", "nvdec", "vulkan", "no"] {
+                                    for opt in ["auto", "auto-copy", "vaapi", "vaapi-copy", "vdpau", "vdpau-copy", "nvdec", "nvdec-copy", "no"] {
                                         ui.selectable_value(&mut settings.video.hwdec, opt.to_string(), opt);
                                     }
                                 });
                         });
-                        ui.checkbox(&mut settings.video.interpolation, "Interpolação de quadros");
-                        ui.horizontal(|ui| {
-                            ui.label("Tone Mapping HDR:");
-                            egui::ComboBox::from_id_salt("hdr_combo")
-                                .selected_text(&settings.video.hdr_tone_mapping)
-                                .show_ui(ui, |ui| {
-                                    for opt in ["hable", "bt.2390", "reinhard", "mobius", "clip"] {
-                                        ui.selectable_value(&mut settings.video.hdr_tone_mapping, opt.to_string(), opt);
-                                    }
-                                });
-                        });
-
+                        ui.small("Ajuste HDR → SDR pelo botão Modo Filme na barra de reprodução.");
+                        ui.small("Sem filtros de ampliação, nitidez ou interpolação.");
                         ui.separator();
                         ui.heading("Áudio");
                         ui.horizontal(|ui| {
@@ -1996,6 +2048,10 @@ impl App {
                         ui.label(format!("Codec de Áudio: {}", if info.audio_codec.is_empty() { "-" } else { &info.audio_codec }));
                         ui.label(format!("HWDec (solicitado / ativo): {} / {}", hw.requested, if hw.active.is_empty() { "nenhum" } else { &hw.active }));
                         ui.label(format!("VO ativo: {}", if hw.vo.is_empty() { "-" } else { &hw.vo }));
+                        ui.label(format!("Transferência: {} | Cores: {}", info.transfer, info.primaries));
+                        ui.label(format!("Quadros perdidos: reprodução {} | decodificador {}", info.dropped_frames, info.decoder_drops));
+                        if let Some(sync) = info.avsync { ui.label(format!("Diferença áudio/vídeo: {:.1} ms", sync * 1000.0)); }
+
                         if let Some(ref item) = self.current_media {
                             if item.size_bytes > 0 {
                                 ui.label(format!("Tamanho: {}", format_file_size(item.size_bytes)));
@@ -2016,34 +2072,6 @@ impl App {
                         if ui.button("Fechar").clicked() {
                             next_modal = None;
                         }
-                    });
-            }
-            ModalDialog::ColorControls => {
-                egui::Window::new("Controles de Cor")
-                    .open(&mut open)
-                    .collapsible(false)
-                    .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                    .show(ctx, |ui| {
-                        let mut changed = false;
-                        changed |= ui.add(egui::Slider::new(&mut self.brightness, -100.0..=100.0).text("Brilho")).changed();
-                        changed |= ui.add(egui::Slider::new(&mut self.contrast, 0.0..=2.0).text("Contraste")).changed();
-                        changed |= ui.add(egui::Slider::new(&mut self.saturation, 0.0..=2.0).text("Saturação")).changed();
-                        changed |= ui.add(egui::Slider::new(&mut self.hue, -100.0..=100.0).text("Matiz")).changed();
-                        if changed {
-                            self.mpv.set_video_eq(self.brightness, self.contrast, self.saturation, self.hue);
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Resetar").clicked() {
-                                self.brightness = 0.0;
-                                self.contrast = 1.0;
-                                self.saturation = 1.0;
-                                self.hue = 0.0;
-                                self.mpv.set_video_eq(0.0, 1.0, 1.0, 0.0);
-                            }
-                            if ui.button("Fechar").clicked() {
-                                next_modal = None;
-                            }
-                        });
                     });
             }
             ModalDialog::Equalizer => {

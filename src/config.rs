@@ -89,35 +89,12 @@ impl Settings {
     pub fn mpv_args(&self) -> Vec<String> {
         let mut args = Vec::new();
 
-        // Video
+        // Hardware decoder choice remains user-controlled. Never resize the
+        // decoded source or enable heavy enhancement/filter profiles.
         args.push(format!("--hwdec={}", self.video.hwdec));
-        args.push(format!("--vo={}", self.video.vo));
-        args.push(format!("--gpu-api={}", self.video.gpu_api));
-        args.push(format!("--gpu-context={}", self.video.gpu_context));
-        args.push(format!("--video-sync={}", self.video.video_sync));
-        args.push(format!("--interpolation={}", if self.video.interpolation { "yes" } else { "no" }));
-        args.push(format!("--interpolation-threshold={}", self.video.interpolation_threshold));
-        args.push(format!("--deinterlace={}", self.video.deinterlace));
-        args.push(format!("--scale={}", self.video.scale));
-        args.push(format!("--cscale={}", self.video.cscale));
-        args.push(format!("--dscale={}", self.video.dscale));
-        args.push(format!("--correct-downscaling={}", if self.video.correct_downscaling { "yes" } else { "no" }));
-        args.push(format!("--sigmoid-upscaling={}", if self.video.sigmoid_upscaling { "yes" } else { "no" }));
-        args.push(format!("--tone-mapping={}", self.video.hdr_tone_mapping));
-        args.push(format!("--tone-mapping-param={}", self.video.hdr_tone_mapping_param));
-        args.push(format!("--target-prim={}", self.video.target_prim));
-        args.push(format!("--target-trc={}", self.video.target_trc));
-        args.push(format!("--target-peak={}", self.video.target_peak));
-        args.push(format!("--gamut-warning={}", if self.video.gamut_warning { "yes" } else { "no" }));
         args.push(format!("--background={}", self.video.background_color));
-
-        if !self.video.icc_profile.is_empty() {
-            args.push(format!("--icc-profile={}", self.video.icc_profile));
-        }
-        args.push(format!("--icc-profile-auto={}", if self.video.icc_profile_auto { "yes" } else { "no" }));
-
-        if !self.video.fps.is_empty() {
-            args.push(format!("--fps={}", self.video.fps));
+        for (key, value) in crate::video_policy::options(self.video.film_mode) {
+            args.push(format!("--{key}={value}"));
         }
 
         // Audio
@@ -207,9 +184,8 @@ impl Settings {
         args.push(format!("--stop-screensaver={}", if self.playback.stop_screensaver { "yes" } else { "no" }));
 
         // Advanced
-        if !self.advanced.profile.is_empty() {
-            args.push(format!("--profile={}", self.advanced.profile));
-        }
+        // Legacy GPU quality profiles are intentionally not executed: the
+        // lightweight render policy remains authoritative.
         args.push(format!("--screenshot-format={}", self.advanced.screenshot_format));
         args.push(format!("--screenshot-template={}", self.advanced.screenshot_template));
         args.push(format!("--load-scripts={}", if self.advanced.load_scripts { "yes" } else { "no" }));
@@ -236,6 +212,8 @@ impl Settings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoSettings {
+    /// Lightweight fixed HDR-to-SDR conversion (user can disable this mode).
+    pub film_mode: bool,
     // Hardware acceleration
     pub hwdec: String,           // auto, vaapi, vdpau, cuda, nvdec, none
     pub vo: String,              // gpu-next, gpu, vulkan, wayland, x11
@@ -279,6 +257,7 @@ pub struct VideoSettings {
 impl Default for VideoSettings {
     fn default() -> Self {
         Self {
+            film_mode: true,
             hwdec: "auto".to_string(),
             vo: "gpu-next".to_string(),
             gpu_api: "auto".to_string(),
@@ -286,20 +265,20 @@ impl Default for VideoSettings {
             interpolation: false,
             interpolation_threshold: 0.0001,
             deinterlace: "no".to_string(),
-            scale: "ewa_lanczossharp".to_string(),
-            cscale: "ewa_lanczossharp".to_string(),
-            dscale: "mitchell".to_string(),
-            correct_downscaling: true,
-            sigmoid_upscaling: true,
-            hdr_tone_mapping: "hable".to_string(),
+            scale: "bilinear".to_string(),
+            cscale: "bilinear".to_string(),
+            dscale: "bilinear".to_string(),
+            correct_downscaling: false,
+            sigmoid_upscaling: false,
+            hdr_tone_mapping: "mobius".to_string(),
             hdr_tone_mapping_param: 1.0,
-            hdr_compute_peak: "auto".to_string(),
+            hdr_compute_peak: "no".to_string(),
             target_prim: "auto".to_string(),
             target_trc: "auto".to_string(),
             target_peak: "auto".to_string(),
-            gamut_warning: true,
+            gamut_warning: false,
             icc_profile: String::new(),
-            icc_profile_auto: true,
+            icc_profile_auto: false,
             icc_cache_dir: String::new(),
             vsync: true,
             swap_interval: 1,
@@ -522,7 +501,7 @@ impl Default for UiSettings {
     fn default() -> Self {
         Self {
             theme: "dark".to_string(),
-            show_menubar: false,
+            show_menubar: true,
             show_toolbar: true,
             show_statusbar: true,
             show_osc: true,

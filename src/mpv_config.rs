@@ -31,24 +31,9 @@ macro_rules! choices {
     }
 }
 
-const GROUPS: &[&str] = &["Vídeo", "Imagem e HDR", "Áudio", "Legendas", "Rede e cache", "Reprodução"];
+const GROUPS: &[&str] = &["Vídeo", "Áudio", "Legendas", "Rede e cache", "Reprodução"];
 static OPTIONS: &[OptionSpec] = &[
-    choices!("Vídeo","hwdec","Decodificação por hardware","Usa a GPU para decodificar. Automático escolhe um método disponível.",["auto","auto-safe","vaapi","vaapi-copy","vdpau","nvdec","nvdec-copy","no"]),
-    toggle!("Vídeo","deinterlace","Desentrelaçar vídeo","Reduz linhas serrilhadas em vídeos entrelaçados."),
-    toggle!("Vídeo","interpolation","Interpolação de quadros","Suaviza movimento quando o modo de sincronização é compatível; pode usar mais GPU."),
-    choices!("Vídeo","video-sync","Sincronização do vídeo","display-resample pode permitir interpolação; depende do monitor e do renderizador.",["audio","display-resample","display-vdrop","display-adrop"]),
-    choices!("Vídeo","scale","Ampliação de imagem","Filtro para aumentar a resolução.",["bilinear","bicubic","lanczos","spline36","ewa_lanczossharp"]),
-    choices!("Vídeo","cscale","Ampliação das cores","Filtro de reconstrução das cores.",["bilinear","bicubic","lanczos","spline36","ewa_lanczossharp"]),
-    choices!("Vídeo","dscale","Redução de imagem","Filtro para reduzir a resolução.",["bilinear","mitchell","lanczos","spline36"]),
-    toggle!("Vídeo","correct-downscaling","Redução de resolução precisa","Melhora o filtro quando a imagem fica menor."),
-    toggle!("Vídeo","sigmoid-upscaling","Ampliação sigmoidal","Pode reduzir artefatos em contornos com certos filtros."),
-    toggle!("Imagem e HDR","deband","Reduzir faixas de cor","Suaviza degraus de cor; aumenta o processamento da GPU."),
-    toggle!("Imagem e HDR","dither-temporal","Dithering temporal","Alterna o padrão de dithering entre quadros."),
-    choices!("Imagem e HDR","dither-depth","Profundidade do dithering","Escolha a profundidade de saída ou deixe automático.",["auto","no","8","10"]),
-    choices!("Imagem e HDR","tone-mapping","Conversão de HDR","Algoritmo de mapeamento de brilho; não ativa HDR nativo.",["auto","clip","mobius","reinhard","hable","bt.2390"]),
-    choices!("Imagem e HDR","target-peak","Brilho de referência (nits)","Define o pico de brilho usado no mapeamento.",["auto","100","200","300","600","1000"]),
-    choices!("Imagem e HDR","target-prim","Espaço de cor de saída","Use automático se não souber qual espaço seu monitor suporta.",["auto","bt.709","bt.2020"]),
-    toggle!("Imagem e HDR","icc-profile-auto","Perfil ICC automático","Depende do sistema e da integração do renderizador."),
+    choices!("Vídeo","hwdec","Decodificação por hardware","Usa a GPU para decodificar. Automático escolhe um método disponível.",["auto","auto-copy","vaapi","vaapi-copy","vdpau","vdpau-copy","nvdec","nvdec-copy","no"]),
     toggle!("Áudio","audio-pitch-correction","Preservar o tom da voz","Evita alterar o tom do áudio quando a velocidade muda."),
     toggle!("Áudio","audio-exclusive","Modo exclusivo","Pode impedir outros aplicativos de usar o dispositivo; depende do driver."),
     choices!("Áudio","audio-channels","Canais de áudio","Deixe em automático se não tiver um sistema surround.",["auto","auto-safe","stereo","5.1","7.1"]),
@@ -148,7 +133,7 @@ fn read_optional(path: &Path) -> io::Result<Option<String>> {
 }
 pub(crate) fn load_overrides() -> io::Result<Values> {
     Ok(parse(&read_optional(&config_path()?)?.unwrap_or_default()).into_iter()
-        .filter(|(key, value)| valid(key, value)).collect())
+        .filter(|(key, value)| valid(key, value) && !crate::video_policy::manages(key)).collect())
 }
 
 fn update_text(text: &str, before: &Values, after: &Values) -> String {
@@ -278,7 +263,8 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui, mpv: &MpvPlayer) -> bool {
-        ui.label("Ajuste o MPV sem escrever comandos. Padrão usa a configuração normal do player.");
+        ui.label("Ajuste o MPV sem escrever comandos. O Modo Filme controla a conversão HDR → SDR. Filtros de melhora de resolução foram removidos.");
+        ui.small("Padrão usa a configuração normal do player.");
         ui.small(self.path.display().to_string());
         ui.horizontal_wrapped(|ui| {
             for group in GROUPS {
@@ -366,12 +352,14 @@ mod tests {
     use super::*;
     #[test]
     fn flags_choices_and_sections() {
-        let v = parse("# comment\nhwdec=auto\ndeband\nno-interpolation\n[custom]\nhwdec=no\n[default]\ncache='yes' # note\n");
+        let v = parse("# comment\nhwdec=auto\naudio-pitch-correction\nno-sub-visibility\n[custom]\nhwdec=no\n[default]\ncache='yes' # note\n");
         assert_eq!(v["hwdec"],"auto");
-        assert_eq!(v["deband"],"yes");
-        assert_eq!(v["interpolation"],"no");
+        assert_eq!(v["audio-pitch-correction"],"yes");
+        assert_eq!(v["sub-visibility"],"no");
         assert_eq!(v["cache"],"yes");
         assert!(!valid("vo","gpu-next"));
+        assert!(!valid("scale","lanczos"));
+        assert!(!valid("interpolation","yes"));
         assert!(!valid("load-scripts","yes"));
         assert!(!valid("hwdec","not-valid"));
     }

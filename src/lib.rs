@@ -8,3 +8,4 @@ pub mod mpv_config;
 pub mod subtitle;
 pub mod ui;
 pub mod util;
+pub mod video_policy;

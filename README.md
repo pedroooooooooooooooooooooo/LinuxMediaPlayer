@@ -11,13 +11,13 @@ Inspired by K-Lite Codec Pack and MPC-HC, built as a native executable linked to
 
 ## ✨ Features
 
-Actual codec support and hardware acceleration depend on the installed libmpv and GPU driver. The UI uses the embedded OpenGL renderer, not a standalone Vulkan/DRM output. Some configuration fields are experimental and not exposed in the GUI. Native HDR output and portable packages are not validated yet.
+Actual codec support and hardware acceleration depend on the installed libmpv and GPU driver. The UI uses the embedded OpenGL renderer, not a standalone Vulkan/DRM output. Some configuration fields are experimental and not exposed in the GUI. Native HDR output is not promised; the embedded player prioritizes SDR displays.
 
 ### 🎬 Video
 - **Hardware Decoding**: VA-API (Intel/AMD), VDPAU (NVIDIA/AMD), CUDA/NVDEC (NVIDIA), Vulkan Video
 - **Video Output**: embedded libmpv OpenGL on Wayland/X11
-- **HDR Support**: Tone mapping (Hable, BT.2390, Reinhard, Mobius), peak detection, gamut mapping
-- **High-Quality Scaling**: EWA LanczosSharp, Spline36, Lanczos, Mitchell, Gaussian
+- **Film Mode**: optional lightweight static Mobius HDR-to-SDR mapping to BT.709 / BT.1886, without per-frame peak detection.
+- **Lightweight presentation**: original decoded source resolution, bilinear window fitting only; no extra upscaling, downscaling, sharpening, debanding or interpolation filters.
 - **Frame Interpolation**: Smooth motion (requires powerful GPU)
 - **Deinterlacing**: libmpv deinterlacing (availability depends on build)
 - **Color Management**: ICC profiles, automatic detection
@@ -170,7 +170,7 @@ Cancel discards changes that have not been saved.
 - **Hardware Decoder**: auto / vaapi / vdpau / nvdec / no
 - **Video Output**: embedded OpenGL (fixed)
 - **Tone Mapping**: clip / mobius / reinhard / hable / bt.2390
-- **Scaling**: ewa_lanczossharp / spline36 / lanczos / mitchell
+- **Performance policy**: basic bilinear sampling to fit the screen; no selectable enhancement scalers.
 - **Interpolation**: On/Off (motion smoothing)
 
 #### Audio
@@ -328,3 +328,21 @@ MIT OR Apache-2.0 License - see [LICENSE](LICENSE) for details.
 ---
 
 **Made with ❤️ for Linux users who want a K-Lite experience natively.**
+
+### Modo Filme e reprodução 4K
+
+- Use o botão **Filme: ligado/desligado** ou o menu **Vídeo**. Ligado por padrão,
+  usa uma curva Mobius estática para mapear PQ/HLG de HDR para SDR BT.709.
+  Desligado restaura a escolha automática de cores do libmpv; não garante HDR nativo.
+- A opção de decodificação **auto** tenta a GPU compatível com o codec, com
+  fallback do libmpv. A barra inferior mostra o método realmente ativo ou CPU.
+  Consulte **Exibir → Estatísticas** para ver quadros perdidos e sincronização.
+- 4K HEVC Main10 depende do suporte do hardware, drivers e bitrate do arquivo.
+  A imagem só é ajustada à área de exibição por amostragem bilinear; não há
+  redimensionamento do fluxo decodificado nem filtros de melhoria.
+- Opções antigas de escala, interpolação, filtros e HDR em mpv.conf são
+  preservadas no arquivo, mas não substituem o perfil leve. O botão Modo Filme
+  grava a escolha em settings.json.
+- O teste automatizado de orientação usa uma imagem assimétrica SDR real e
+  amostra pixels da janela. O teste HDR usa uma fonte sintética 4K HEVC Main10,
+  com OpenGL por software, não um benchmark de GPU ou de filmes de alto bitrate.
