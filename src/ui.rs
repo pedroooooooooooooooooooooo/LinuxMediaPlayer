@@ -2479,7 +2479,7 @@ impl App {
                     .collapsible(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .show(ctx, |ui| {
-                        ui.heading("Linux Media Player v1.0.0");
+                        ui.heading(concat!("Linux Media Player v", env!("CARGO_PKG_VERSION")));
                         ui.label("Player de mídia nativo em Rust com backend libmpv.");
                         ui.label("Renderização OpenGL integrada, decodificação por hardware conforme o suporte do sistema e legendas ASS/SRT/VTT.");
                         ui.separator();
