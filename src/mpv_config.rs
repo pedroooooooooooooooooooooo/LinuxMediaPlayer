@@ -33,7 +33,7 @@ macro_rules! choices {
 
 const GROUPS: &[&str] = &["Vídeo", "Áudio", "Legendas", "Rede e cache", "Reprodução"];
 static OPTIONS: &[OptionSpec] = &[
-    choices!("Vídeo","hwdec","Decodificação por hardware","Usa a GPU para decodificar. Automático escolhe um método disponível.",["auto","auto-copy","vaapi","vaapi-copy","vdpau","vdpau-copy","nvdec","nvdec-copy","no"]),
+    choices!("Vídeo","hwdec","Decodificação por hardware","Usa a GPU para decodificar. Automático escolhe um método disponível. Vulkan exige o renderizador experimental e driver compatível.",["auto","auto-copy","vaapi","vaapi-copy","vdpau","vdpau-copy","nvdec","nvdec-copy","vulkan","vulkan-copy","no"]),
     toggle!("Áudio","audio-pitch-correction","Preservar o tom da voz","Evita alterar o tom do áudio quando a velocidade muda."),
     toggle!("Áudio","audio-exclusive","Modo exclusivo","Pode impedir outros aplicativos de usar o dispositivo; depende do driver."),
     choices!("Áudio","audio-channels","Canais de áudio","Deixe em automático se não tiver um sistema surround.",["auto","auto-safe","stereo","5.1","7.1"]),

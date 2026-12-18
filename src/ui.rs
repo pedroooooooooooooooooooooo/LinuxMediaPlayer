@@ -243,7 +243,9 @@ impl App {
         mpv: Arc<MpvPlayer>,
         settings: Settings,
     ) -> Self {
-        if let Some(gpa) = cc.get_proc_address {
+        if mpv.native_vulkan() {
+            mpv.connect_events(&cc.egui_ctx);
+        } else if let Some(gpa) = cc.get_proc_address {
             if let Err(err) = mpv.init_render(&cc.egui_ctx, gpa, cc.display_handle().ok().map(|h| h.as_raw())) {
                 tracing::warn!("Could not initialize MPV OpenGL render context: {err}");
             }
@@ -299,7 +301,10 @@ impl App {
         }
     }
 
-    pub fn set_initial_fullscreen(&mut self, fullscreen: bool) { self.fullscreen = fullscreen; }
+    pub fn set_initial_fullscreen(&mut self, fullscreen: bool) {
+        if self.mpv.native_vulkan() { self.mpv.set_fullscreen(fullscreen); }
+        else { self.fullscreen = fullscreen; }
+    }
 
     pub fn trigger_startup_action(&mut self, action: StartupAction, _ctx: &Context) {
         match action {
@@ -603,7 +608,13 @@ impl App {
                 PlayerEvent::Unpause => {
                     self.playing = true;
                 }
-                PlayerEvent::Seek | PlayerEvent::Shutdown => {}
+                PlayerEvent::Seek => {},
+                PlayerEvent::Shutdown => {
+                    if self.mpv.native_vulkan() {
+                        self.persist_resume();
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
+                }
             }
         }
 
@@ -1310,7 +1321,10 @@ impl App {
                 MediaKind::Image => format!("🖼 {}", media.path.display()),
                 _ => format!("🎬 {}", media.path.display()),
             };
-            self.draw_video_placeholder(&painter, vr, &label, media.kind == MediaKind::Video);
+            let label = if self.mpv.native_vulkan() && media.kind != MediaKind::Audio {
+                "Vulkan experimental — vídeo na janela MPV".to_owned()
+            } else { label };
+            self.draw_video_placeholder(&painter, vr, &label, media.kind == MediaKind::Video && !self.mpv.native_vulkan());
         } else {
             self.draw_video_placeholder(
                 &painter,
@@ -2241,11 +2255,22 @@ impl App {
                             egui::ComboBox::from_id_salt("hwdec_combo")
                                 .selected_text(&settings.video.hwdec)
                                 .show_ui(ui, |ui| {
-                                    for opt in ["auto", "auto-copy", "vaapi", "vaapi-copy", "vdpau", "vdpau-copy", "nvdec", "nvdec-copy", "no"] {
+                                    for opt in ["auto", "auto-copy", "vaapi", "vaapi-copy", "vdpau", "vdpau-copy", "nvdec", "nvdec-copy", "vulkan", "vulkan-copy", "no"] {
                                         ui.selectable_value(&mut settings.video.hwdec, opt.to_string(), opt);
                                     }
                                 });
                         });
+                        ui.horizontal(|ui| {
+                            ui.label("Renderizador (reinicie):");
+                            let current = if settings.video.gpu_api == "vulkan" { "Vulkan experimental" } else { "OpenGL integrado" };
+                            egui::ComboBox::from_id_salt("renderer_next_start")
+                                .selected_text(current)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut settings.video.gpu_api, "opengl".to_owned(), "OpenGL integrado");
+                                    ui.selectable_value(&mut settings.video.gpu_api, "vulkan".to_owned(), "Vulkan experimental (duas janelas)");
+                                });
+                        });
+                        ui.small("Se Vulkan não iniciar, execute com --opengl. Vulkan Video depende dos codecs e drivers disponíveis.");
                         ui.small("Ajuste HDR → SDR pelo botão Modo Filme na barra de reprodução.");
                         ui.small("Sem filtros de ampliação, nitidez ou interpolação.");
                         ui.separator();
@@ -2384,6 +2409,8 @@ impl App {
                         ui.label(format!("Codec de Áudio: {}", if info.audio_codec.is_empty() { "-" } else { &info.audio_codec }));
                         ui.label(format!("HWDec (solicitado / ativo): {} / {}", hw.requested, if hw.active.is_empty() { "nenhum" } else { &hw.active }));
                         ui.label(format!("VO ativo: {}", if hw.vo.is_empty() { "-" } else { &hw.vo }));
+                        ui.label(format!("Interface: {}", if self.mpv.native_vulkan() { "wgpu / Vulkan" } else { "Glow / OpenGL" }));
+                        ui.label(format!("API de vídeo solicitada: {}", if self.mpv.native_vulkan() { "Vulkan (janela nativa)" } else { "OpenGL (integrado)" }));
                         ui.label(format!("Transferência: {} | Cores: {}", info.transfer, info.primaries));
                         ui.label(format!("Quadros perdidos: reprodução {} | decodificador {}", info.dropped_frames, info.decoder_drops));
                         if let Some(sync) = info.avsync { ui.label(format!("Diferença áudio/vídeo: {:.1} ms", sync * 1000.0)); }
@@ -2564,6 +2591,11 @@ impl App {
     }
 
     fn toggle_fullscreen(&mut self, ctx: &Context) {
+        if self.mpv.native_vulkan() {
+            let fullscreen = self.mpv.property("fullscreen").as_deref() == Some("yes");
+            self.mpv.set_fullscreen(!fullscreen);
+            return;
+        }
         self.fullscreen = !self.fullscreen;
         self.mpv.set_fullscreen(self.fullscreen);
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));

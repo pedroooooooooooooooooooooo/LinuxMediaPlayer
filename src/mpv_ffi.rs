@@ -154,6 +154,7 @@ extern "C" {
         format: c_int,
     ) -> c_int;
 
+    pub fn mpv_request_log_messages(ctx: *mut mpv_handle, min_level: *const c_char) -> c_int;
     pub fn mpv_wait_event(ctx: *mut mpv_handle, timeout: c_double) -> *mut mpv_event;
     pub fn mpv_set_wakeup_callback(ctx: *mut mpv_handle, cb: mpv_wakeup_fn, d: *mut c_void);
 

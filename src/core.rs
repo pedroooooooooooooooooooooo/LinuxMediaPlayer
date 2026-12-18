@@ -148,6 +148,7 @@ struct EventWakeup {
 pub struct MpvPlayer {
     handle: Mutex<MpvHandle>,
     render_ctx: Mutex<Option<RenderContextState>>,
+    native_vulkan: bool,
     event_wakeup_box: Mutex<Option<*mut EventWakeup>>,
     needs_render: Arc<AtomicBool>,
     state: Arc<Mutex<PlaybackState>>,
@@ -199,6 +200,10 @@ fn mpv_err_str(code: c_int) -> String {
 
 impl MpvPlayer {
     pub fn new(settings: Settings) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_renderer(settings, false, false)
+    }
+
+    pub fn new_with_renderer(settings: Settings, native_vulkan: bool, allow_software: bool) -> Result<Self, Box<dyn std::error::Error>> {
         // libmpv requires LC_NUMERIC="C" before mpv_create()
         unsafe {
             let c_locale = CString::new("C")?;
@@ -213,6 +218,7 @@ impl MpvPlayer {
         let player = Self {
             handle: Mutex::new(MpvHandle(raw_handle)),
             render_ctx: Mutex::new(None),
+            native_vulkan,
             event_wakeup_box: Mutex::new(None),
             needs_render: Arc::new(AtomicBool::new(false)),
             state: Arc::new(Mutex::new(PlaybackState::Stopped)),
@@ -227,7 +233,18 @@ impl MpvPlayer {
         player.set_option_str("osc", "no");
         player.set_option_str("input-default-bindings", "no");
         player.set_option_str("input-vo-keyboard", "no");
-        player.set_option_str("vo", "libmpv");
+        if native_vulkan {
+            // The public libmpv render API cannot render into caller-owned VkImages.
+            // Let mpv own its native window and Vulkan device instead.
+            for (key, value) in [("vo", "gpu-next"), ("gpu-api", "vulkan"),
+                ("gpu-context", "auto"), ("gpu-sw", if allow_software { "yes" } else { "no" }),
+                ("input-vo-keyboard", "yes"), ("input-default-bindings", "yes")] {
+                player.try_set_option_str(key, value)
+                    .map_err(|err| format!("Vulkan: {key}={value}: {err}; restart with --opengl"))?;
+            }
+        } else {
+            player.set_option_str("vo", "libmpv");
+        }
         player.set_option_str("hwdec", &settings.video.hwdec);
         player.set_option_str("background", &settings.video.background_color);
 
@@ -289,16 +306,19 @@ impl MpvPlayer {
         player.observe_property("decoder-frame-drop-count", MPV_FORMAT_INT64, 21);
         player.observe_property("avsync", MPV_FORMAT_DOUBLE, 22);
 
-        info!("libmpv initialized successfully (embedded vo=libmpv)");
+        if native_vulkan {
+            let level = CString::new("info")?;
+            unsafe { mpv_request_log_messages(raw_handle, level.as_ptr()); }
+            info!("libmpv initialized successfully (native gpu-next, Vulkan requested)");
+        } else {
+            info!("libmpv initialized successfully (embedded vo=libmpv)");
+        }
         Ok(player)
     }
 
-    pub fn init_render(
-        &self,
-        egui_ctx: &egui::Context,
-        get_proc_address: GlGetProcAddress<'_>,
-        display: Option<raw_window_handle::RawDisplayHandle>,
-    ) -> Result<(), String> {
+    pub fn native_vulkan(&self) -> bool { self.native_vulkan }
+
+    pub fn connect_events(&self, egui_ctx: &egui::Context) {
         // Setup event wakeup callback so UI repaints immediately on mpv events
         {
             let mut wakeup_slot = self.event_wakeup_box.lock().unwrap();
@@ -318,6 +338,16 @@ impl MpvPlayer {
             }
         }
 
+    }
+
+    pub fn init_render(
+        &self,
+        egui_ctx: &egui::Context,
+        get_proc_address: GlGetProcAddress<'_>,
+        display: Option<raw_window_handle::RawDisplayHandle>,
+    ) -> Result<(), String> {
+        self.connect_events(egui_ctx);
+        if self.native_vulkan { return Err("Native Vulkan mode does not use the OpenGL render API".into()); }
         let mut render_guard = self.render_ctx.lock().unwrap();
         if render_guard.is_some() {
             return Ok(());
@@ -551,7 +581,11 @@ impl MpvPlayer {
                             if !msg.prefix.is_null() && !msg.text.is_null() {
                                 let prefix = unsafe { CStr::from_ptr(msg.prefix) }.to_string_lossy();
                                 let text = unsafe { CStr::from_ptr(msg.text) }.to_string_lossy();
-                                debug!("[MPV:{}] {}", prefix, text.trim_end());
+                                if self.native_vulkan {
+                                    info!("[MPV:{}] {}", prefix, text.trim_end());
+                                } else {
+                                    debug!("[MPV:{}] {}", prefix, text.trim_end());
+                                }
                             }
                         }
                     }
@@ -665,6 +699,7 @@ impl MpvPlayer {
                 let ptr = unsafe { *(prop.data as *const *const c_char) };
                 if !ptr.is_null() {
                     info.vo_active = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+                    if self.native_vulkan { info!("Native video output active: {}", info.vo_active); }
                 }
             }
             _ => {}
