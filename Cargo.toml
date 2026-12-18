@@ -1,6 +1,6 @@
 [package]
 name = "linux-media-player"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "Lightweight native Linux media player with MPV backend - K-Lite equivalent for Linux"
 license = "MIT OR Apache-2.0"
