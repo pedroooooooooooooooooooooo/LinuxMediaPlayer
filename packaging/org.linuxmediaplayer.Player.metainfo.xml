@@ -9,52 +9,50 @@
     <p>Linux Media Player is a modern, lightweight media player built in Rust with MPV as its backend.
     It provides maximum format support and hardware acceleration for Intel, AMD, and NVIDIA GPUs.</p>
 
-    <p><b>Key Features:</b></p>
+    <p>Key Features:</p>
     <ul>
-      <li><b>Hardware Acceleration:</b> VA-API (Intel/AMD), VDPAU (NVIDIA/AMD), CUDA/NVDEC (NVIDIA), Vulkan Video</li>
-      <li><b>HDR Support:</b> Tone mapping (Hable, BT.2390, Reinhard, Mobius), peak detection, gamut mapping</li>
-      <li><b>Audio Passthrough:</b> AC3, DTS, DTS-HD, TrueHD, Atmos, E-AC3 bitstream to receiver</li>
-      <li><b>Advanced Subtitles:</b> libass rendering, ASS/SSA, custom styling, RTL support</li>
-      <li><b>High-Quality Scaling:</b> EWA LanczosSharp, Spline36, Lanczos, Mitchell</li>
-      <li><b>Frame Interpolation:</b> Smooth motion (requires powerful GPU)</li>
-      <li><b>10-Band Equalizer:</b> With presets (Bass Boost, Vocal, Rock, Pop, Jazz, Classical, Electronic)</li>
-      <li><b>Black Background:</b> Clean, distraction-free viewing</li>
-      <li><b>Keyboard-Driven:</b> Extensive shortcuts (Space, arrows, [], {}, F, #, V, ., ,)</li>
-      <li><b>Native Binary:</b> Single ~15MB executable, no runtime dependencies</li>
+      <li>Hardware Acceleration: VA-API (Intel/AMD), VDPAU (NVIDIA/AMD), CUDA/NVDEC (NVIDIA), hardware-dependent decoding</li>
+      <li>HDR Support: Tone mapping (Hable, BT.2390, Reinhard, Mobius), peak detection, gamut mapping</li>
+      <li>Audio Passthrough: AC3, DTS, DTS-HD, TrueHD, Atmos, E-AC3 bitstream to receiver</li>
+      <li>Advanced Subtitles: libass rendering, ASS/SSA, custom styling, RTL support</li>
+      <li>Lightweight Film Mode, optional local FSR shader for sub-Full HD content and optional dynamic HDR mapping</li>
+      <li>Playback resume, A-B repeat, chapters, audio and subtitle language preferences</li>
+      <li>10-Band Equalizer: Custom adjustable frequency bands</li>
+      <li>Black Background: Clean, distraction-free viewing</li>
+      <li>Keyboard-Driven: Extensive shortcuts (Space, arrows, [], {}, F, #, V, ., ,)</li>
+      <li>Native Binary: Native executable using system libmpv and graphics libraries</li>
     </ul>
 
-    <p><b>Supported Formats:</b> MP4, MKV, AVI, MOV, FLV, WebM, MPEG, TS, MP3, FLAC, OGG, WAV, AAC, WMA, and hundreds more via FFmpeg.</p>
+    <p>Supported Formats: MP4, MKV, AVI, MOV, FLV, WebM, MPEG, TS, MP3, FLAC, OGG, WAV, AAC, WMA, and hundreds more via FFmpeg.</p>
 
-    <p><b>GPU Support:</b></p>
+    <p>GPU Support:</p>
     <ul>
-      <li>Intel: VA-API (i965, iHD), Vulkan Video</li>
-      <li>AMD: VA-API (radeonsi), VDPAU, Vulkan Video (RADV)</li>
-      <li>NVIDIA: NVDEC/CUDA, VDPAU, Vulkan Video</li>
+      <li>Intel: VA-API (i965, iHD), hardware-dependent decoding</li>
+      <li>AMD: VA-API (radeonsi), VDPAU, hardware-dependent decoding (RADV)</li>
+      <li>NVIDIA: NVDEC/CUDA, VDPAU, hardware-dependent decoding</li>
     </ul>
   </description>
 
   <project_license>MIT OR Apache-2.0</project_license>
-  <developer_name>Linux Media Player Team</developer_name>
-  <homepage type="url">https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer</homepage>
-  <bugtracker type="url">https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/issues</bugtracker>
-  <donation type="url">https://github.com/sponsors/pedroooooooooooooooooooooo</donation>
-
-  <screenshots>
-    <screenshot type="default">
-      <image>https://raw.githubusercontent.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/main/screenshots/main.png</image>
-      <caption>Main player window with video playing</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/main/screenshots/preferences.png</image>
-      <caption>Advanced preferences dialog</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/main/screenshots/equalizer.png</image>
-      <caption>10-band graphic equalizer</caption>
-    </screenshot>
-  </screenshots>
+  <developer id="org.linuxmediaplayer">
+    <name>Linux Media Player Team</name>
+  </developer>
+  <url type="homepage">https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer</url>
+  <url type="bugtracker">https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/issues</url>
+  <url type="donation">https://github.com/sponsors/pedroooooooooooooooooooooo</url>
 
   <releases>
+    <release version="1.1.0" date="2026-12-18">
+      <description>
+        <p>Cinema em Casa update</p>
+        <ul>
+          <li>Correct video orientation and lightweight HDR-to-SDR Film Mode</li>
+          <li>Hardware decoding preferences, HDMI passthrough shortcut and playback diagnostics</li>
+          <li>Resume, A-B repeat, chapter navigation, language priorities, portable profiles and optional previews</li>
+          <li>Optional local FSR below Full HD; disabled for Film Mode and Full HD or higher</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-16">
       <description>
         <p>Initial release</p>
@@ -65,17 +63,13 @@
           <li>Audio passthrough (AC3/DTS/TrueHD/Atmos)</li>
           <li>Advanced subtitle rendering (libass)</li>
           <li>HDR tone mapping</li>
-          <li>10-band equalizer with presets</li>
+          <li>10-band equalizer</li>
           <li>Extensive keyboard shortcuts</li>
-          <li>Single binary ~15MB</li>
+          <li>Native executable linked to libmpv</li>
         </ul>
       </description>
     </release>
   </releases>
-
-  <provides>
-    <binary>linux-media-player</binary>
-  </provides>
 
   <categories>
     <category>AudioVideo</category>
@@ -96,22 +90,23 @@
     <keyword>passthrough</keyword>
   </keywords>
 
-  <mimetypes>
-    <mimetype>video/mp4</mimetype>
-    <mimetype>video/x-matroska</mimetype>
-    <mimetype>video/x-msvideo</mimetype>
-    <mimetype>video/quicktime</mimetype>
-    <mimetype>video/x-flv</mimetype>
-    <mimetype>video/mpeg</mimetype>
-    <mimetype>video/webm</mimetype>
-    <mimetype>audio/mpeg</mimetype>
-    <mimetype>audio/flac</mimetype>
-    <mimetype>audio/ogg</mimetype>
-    <mimetype>audio/x-wav</mimetype>
-    <mimetype>audio/aac</mimetype>
-    <mimetype>audio/mp4</mimetype>
-    <mimetype>audio/x-ms-wma</mimetype>
-    <mimetype>application/vnd.rn-realmedia</mimetype>
-    <mimetype>application/ogg</mimetype>
-  </mimetypes>
+  <provides>
+    <binary>linux-media-player</binary>
+    <mediatype>video/mp4</mediatype>
+    <mediatype>video/x-matroska</mediatype>
+    <mediatype>video/x-msvideo</mediatype>
+    <mediatype>video/quicktime</mediatype>
+    <mediatype>video/x-flv</mediatype>
+    <mediatype>video/mpeg</mediatype>
+    <mediatype>video/webm</mediatype>
+    <mediatype>audio/mpeg</mediatype>
+    <mediatype>audio/flac</mediatype>
+    <mediatype>audio/ogg</mediatype>
+    <mediatype>audio/x-wav</mediatype>
+    <mediatype>audio/aac</mediatype>
+    <mediatype>audio/mp4</mediatype>
+    <mediatype>audio/x-ms-wma</mediatype>
+    <mediatype>application/vnd.rn-realmedia</mediatype>
+    <mediatype>application/ogg</mediatype>
+  </provides>
 </component>

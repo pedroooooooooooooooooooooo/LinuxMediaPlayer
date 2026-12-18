@@ -9,7 +9,7 @@ use crate::config::Settings;
 use crate::mpv_ffi::*;
 use tracing::{debug, error, info, warn};
 
-pub type GlGetProcAddress = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
+pub type GlGetProcAddress<'a> = &'a dyn Fn(&CStr) -> *const c_void;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -23,7 +23,7 @@ pub enum PlaybackState {
 #[derive(Debug, Clone)]
 pub enum PlayerEvent {
     StartFile,
-    EndFile,
+    EndFile { eof: bool, error: Option<String> },
     FileLoaded,
     TracksChanged,
     Pause,
@@ -47,6 +47,11 @@ pub struct MediaInfo {
     pub video_codec: String,
     pub audio_codec: String,
     pub hwdec_active: String,
+    pub transfer: String,
+    pub primaries: String,
+    pub dropped_frames: i64,
+    pub decoder_drops: i64,
+    pub avsync: Option<f64>,
     pub vo_active: String,
     pub track_list: Vec<TrackInfo>,
 }
@@ -60,6 +65,8 @@ pub struct TrackInfo {
     pub title: String,
     pub selected: bool,
     pub external: bool,
+    pub forced: bool,
+    pub default_track: bool,
     pub width: i32,
     pub height: i32,
     pub channels: String,
@@ -91,6 +98,11 @@ impl Default for MediaInfo {
             video_codec: String::new(),
             audio_codec: String::new(),
             hwdec_active: String::new(),
+            transfer: String::new(),
+            primaries: String::new(),
+            dropped_frames: 0,
+            decoder_drops: 0,
+            avsync: None,
             vo_active: String::new(),
             track_list: Vec::new(),
         }
@@ -103,7 +115,6 @@ unsafe impl Sync for MpvHandle {}
 
 struct RenderContextState {
     ctx: *mut mpv_render_context,
-    _gpa_box: *mut GlGetProcAddress,
     _wakeup_box: *mut Arc<RenderWakeup>,
 }
 unsafe impl Send for RenderContextState {}
@@ -116,10 +127,6 @@ impl Drop for RenderContextState {
                 mpv_render_context_set_update_callback(self.ctx, None, std::ptr::null_mut());
                 mpv_render_context_free(self.ctx);
                 self.ctx = std::ptr::null_mut();
-            }
-            if !self._gpa_box.is_null() {
-                drop(Box::from_raw(self._gpa_box));
-                self._gpa_box = std::ptr::null_mut();
             }
             if !self._wakeup_box.is_null() {
                 drop(Box::from_raw(self._wakeup_box));
@@ -157,7 +164,7 @@ unsafe extern "C" fn mpv_get_proc_address(
     if ctx.is_null() || name.is_null() {
         return std::ptr::null_mut();
     }
-    let gpa = &*(ctx as *const GlGetProcAddress);
+    let gpa = &*(ctx as *const GlGetProcAddress<'_>);
     let c_name = CStr::from_ptr(name);
     gpa(c_name) as *mut c_void
 }
@@ -229,7 +236,7 @@ impl MpvPlayer {
             if let Some(stripped) = arg.strip_prefix("--") {
                 if let Some((k, v)) = stripped.split_once('=') {
                     // Keep embedded vo=libmpv regardless of config string
-                    if k == "vo" || k == "gpu-context" {
+                    if matches!(k, "vo" | "gpu-context" | "gpu-api" | "shuffle" | "loop-file" | "loop-playlist") {
                         continue;
                     }
                     player.set_option_str(k, v);
@@ -237,9 +244,25 @@ impl MpvPlayer {
             }
         }
 
+        // App-local mpv.conf overrides ordinary settings for supported global options.
+        match crate::mpv_config::load_overrides() {
+            Ok(options) => for (key, value) in options {
+                if settings.audio.audio_passthrough && matches!(key.as_str(),"audio-channels"|"audio-samplerate") { continue; }
+                match player.try_set_option_str(&key, &value) {
+                    Ok(()) => info!("mpv.conf: accepted {key}={value}"),
+                    Err(err) => warn!("mpv.conf: {key}={value} not accepted: {err}"),
+                }
+            },
+            Err(err) => warn!("Unable to read mpv.conf: {err}"),
+        }
+
         let init_rc = unsafe { mpv_initialize(raw_handle) };
         if init_rc < 0 {
             return Err(format!("mpv_initialize failed: {}", mpv_err_str(init_rc)).into());
+        }
+
+        for (key, _) in crate::video_policy::options(settings.video.film_mode) {
+            if let Some(value) = player.config_value(key) { info!("Video policy: {key}={value}"); }
         }
 
         // Observe properties for reactive UI updates
@@ -252,10 +275,19 @@ impl MpvPlayer {
         player.observe_property("width", MPV_FORMAT_INT64, 7);
         player.observe_property("height", MPV_FORMAT_INT64, 8);
         player.observe_property("estimated-vf-fps", MPV_FORMAT_DOUBLE, 9);
-        player.observe_property("video-format", MPV_FORMAT_STRING, 10);
+        player.observe_property("video-codec", MPV_FORMAT_STRING, 10);
         player.observe_property("audio-codec-name", MPV_FORMAT_STRING, 11);
         player.observe_property("hwdec-current", MPV_FORMAT_STRING, 12);
         player.observe_property("current-vo", MPV_FORMAT_STRING, 13);
+        player.observe_property("track-list", MPV_FORMAT_NONE, 14);
+        player.observe_property("aid", MPV_FORMAT_NONE, 15);
+        player.observe_property("sid", MPV_FORMAT_NONE, 16);
+        player.observe_property("vid", MPV_FORMAT_NONE, 17);
+        player.observe_property("video-params/gamma", MPV_FORMAT_STRING, 18);
+        player.observe_property("video-params/primaries", MPV_FORMAT_STRING, 19);
+        player.observe_property("frame-drop-count", MPV_FORMAT_INT64, 20);
+        player.observe_property("decoder-frame-drop-count", MPV_FORMAT_INT64, 21);
+        player.observe_property("avsync", MPV_FORMAT_DOUBLE, 22);
 
         info!("libmpv initialized successfully (embedded vo=libmpv)");
         Ok(player)
@@ -264,7 +296,8 @@ impl MpvPlayer {
     pub fn init_render(
         &self,
         egui_ctx: &egui::Context,
-        get_proc_address: GlGetProcAddress,
+        get_proc_address: GlGetProcAddress<'_>,
+        display: Option<raw_window_handle::RawDisplayHandle>,
     ) -> Result<(), String> {
         // Setup event wakeup callback so UI repaints immediately on mpv events
         {
@@ -290,15 +323,16 @@ impl MpvPlayer {
             return Ok(());
         }
 
-        let gpa_box = Box::into_raw(Box::new(get_proc_address));
+        // The loader is consumed synchronously by mpv_render_context_create.
+        let mut loader = get_proc_address;
         let api_type = CString::new("opengl").unwrap();
         let mut init_params = mpv_opengl_init_params {
             get_proc_address: Some(mpv_get_proc_address),
-            get_proc_address_ctx: gpa_box as *mut c_void,
+            get_proc_address_ctx: &mut loader as *mut _ as *mut c_void,
+            extra_exts: std::ptr::null(),
         };
-        let mut advanced_control: c_int = 1;
 
-        let mut params = [
+        let mut params = vec![
             mpv_render_param {
                 type_: MPV_RENDER_PARAM_API_TYPE,
                 data: api_type.as_ptr() as *mut c_void,
@@ -307,15 +341,25 @@ impl MpvPlayer {
                 type_: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
                 data: &mut init_params as *mut _ as *mut c_void,
             },
-            mpv_render_param {
-                type_: MPV_RENDER_PARAM_ADVANCED_CONTROL,
-                data: &mut advanced_control as *mut _ as *mut c_void,
-            },
-            mpv_render_param {
-                type_: MPV_RENDER_PARAM_INVALID,
-                data: std::ptr::null_mut(),
-            },
         ];
+        // Let libmpv interoperate with the real display/GPU. Never cast an
+        // XCB connection to an Xlib Display*. If unavailable, auto hwdec still
+        // has its built-in copy/software fallback.
+        use raw_window_handle::RawDisplayHandle;
+        match display {
+            Some(RawDisplayHandle::Xlib(handle)) => {
+                if let Some(pointer) = handle.display {
+                    params.push(mpv_render_param { type_: MPV_RENDER_PARAM_X11_DISPLAY, data: pointer.as_ptr() });
+                    info!("libmpv native X11 display supplied for hardware decoding");
+                }
+            }
+            Some(RawDisplayHandle::Wayland(handle)) => {
+                params.push(mpv_render_param { type_: MPV_RENDER_PARAM_WL_DISPLAY, data: handle.display.as_ptr() });
+                info!("libmpv native Wayland display supplied for hardware decoding");
+            }
+            _ => {}
+        }
+        params.push(mpv_render_param { type_: MPV_RENDER_PARAM_INVALID, data: std::ptr::null_mut() });
 
         let mut raw_render: *mut mpv_render_context = std::ptr::null_mut();
         let rc = {
@@ -324,9 +368,6 @@ impl MpvPlayer {
         };
 
         if rc < 0 || raw_render.is_null() {
-            unsafe {
-                drop(Box::from_raw(gpa_box));
-            }
             return Err(format!("mpv_render_context_create failed: {}", mpv_err_str(rc)));
         }
 
@@ -345,7 +386,6 @@ impl MpvPlayer {
 
         *render_guard = Some(RenderContextState {
             ctx: raw_render,
-            _gpa_box: gpa_box,
             _wakeup_box: wakeup_box,
         });
 
@@ -357,7 +397,7 @@ impl MpvPlayer {
         self.render_ctx.lock().unwrap().is_some()
     }
 
-    pub fn render_to_fbo(&self, fbo: c_int, width: c_int, height: c_int, flip_y: bool) -> bool {
+    pub fn render_to_fbo(&self, fbo: c_int, width: c_int, height: c_int, force: bool) -> bool {
         if width <= 0 || height <= 0 {
             return false;
         }
@@ -367,14 +407,11 @@ impl MpvPlayer {
         };
 
         unsafe {
-            let flags = mpv_render_context_update(state.ctx);
             self.needs_render.store(false, Ordering::Release);
-            let should_draw = (flags & MPV_RENDER_UPDATE_FRAME) != 0
-                || matches!(
-                    *self.state.lock().unwrap(),
-                    PlaybackState::Playing | PlaybackState::Paused | PlaybackState::Buffering
-                );
-            if !should_draw {
+            let flags = mpv_render_context_update(state.ctx);
+            // Retain and blit the existing FBO when the UI redraws without a
+            // video update. Force redraw only on a fresh/resized target.
+            if !force && flags & MPV_RENDER_UPDATE_FRAME == 0 {
                 return false;
             }
 
@@ -384,7 +421,9 @@ impl MpvPlayer {
                 h: height,
                 internal_format: 0,
             };
-            let mut flip: c_int = if flip_y { 1 } else { 0 };
+            // This offscreen FBO is copied to the native framebuffer without
+            // a second Y inversion. Render in native framebuffer orientation.
+            let mut flip: c_int = 1;
 
             let mut params = [
                 mpv_render_param {
@@ -406,6 +445,7 @@ impl MpvPlayer {
                 debug!("mpv_render_context_render failed: {}", mpv_err_str(rc));
                 return false;
             }
+            debug!("libmpv rendered frame");
             true
         }
     }
@@ -439,14 +479,31 @@ impl MpvPlayer {
                         events.push(PlayerEvent::Shutdown);
                     }
                     MPV_EVENT_START_FILE => {
+                        let mut media = self.media_info.lock().unwrap();
+                        media.hwdec_active.clear();
+                        media.transfer.clear();
+                        media.primaries.clear();
+                        media.dropped_frames = 0;
+                        media.decoder_drops = 0;
+                        media.avsync = None;
+                        drop(media);
                         *self.state.lock().unwrap() = PlaybackState::Playing;
                         events.push(PlayerEvent::StartFile);
                     }
                     MPV_EVENT_END_FILE => {
                         *self.state.lock().unwrap() = PlaybackState::Stopped;
-                        events.push(PlayerEvent::EndFile);
+                        let end = unsafe { (ev.data as *const mpv_event_end_file).as_ref() };
+                        let eof = end.map(|e| e.reason == MPV_END_FILE_REASON_EOF).unwrap_or(false);
+                        let error = end.filter(|e| e.reason == MPV_END_FILE_REASON_ERROR)
+                            .map(|e| mpv_err_str(e.error));
+                        if let Some(ref message) = error {
+                            error!("libmpv playback failed: {message}");
+                            *self.state.lock().unwrap() = PlaybackState::Error;
+                        }
+                        events.push(PlayerEvent::EndFile { eof, error });
                     }
                     MPV_EVENT_FILE_LOADED => {
+                        info!("libmpv file-loaded event");
                         need_refresh_info = true;
                         events.push(PlayerEvent::FileLoaded);
                     }
@@ -479,7 +536,12 @@ impl MpvPlayer {
                             let prop = unsafe { &*(ev.data as *const mpv_event_property) };
                             if !prop.name.is_null() {
                                 let name = unsafe { CStr::from_ptr(prop.name) }.to_string_lossy();
-                                self.handle_property_change(&name, prop);
+                                if matches!(name.as_ref(), "track-list" | "aid" | "sid" | "vid") {
+                                    need_refresh_tracks = true;
+                                    events.push(PlayerEvent::TracksChanged);
+                                } else {
+                                    self.handle_property_change(&name, prop);
+                                }
                             }
                         }
                     }
@@ -509,6 +571,21 @@ impl MpvPlayer {
 
     fn handle_property_change(&self, name: &str, prop: &mpv_event_property) {
         if prop.data.is_null() {
+            let mut info = self.media_info.lock().unwrap();
+            match name {
+                "duration" => info.duration = None,
+                "time-pos" => info.position = 0.0,
+                "width" => info.width = 0,
+                "height" => info.height = 0,
+                "estimated-vf-fps" => info.fps = 0.0,
+                "hwdec-current" => info.hwdec_active.clear(),
+                "video-params/gamma" => info.transfer.clear(),
+                "video-params/primaries" => info.primaries.clear(),
+                "frame-drop-count" => info.dropped_frames = 0,
+                "decoder-frame-drop-count" => info.decoder_drops = 0,
+                "avsync" => info.avsync = None,
+                _ => {}
+            }
             return;
         }
         let mut info = self.media_info.lock().unwrap();
@@ -516,7 +593,7 @@ impl MpvPlayer {
             "pause" if prop.format == MPV_FORMAT_FLAG => {
                 let paused = unsafe { *(prop.data as *const c_int) } != 0;
                 let mut st = self.state.lock().unwrap();
-                if *st != PlaybackState::Stopped {
+                if !matches!(*st, PlaybackState::Stopped | PlaybackState::Error) {
                     *st = if paused {
                         PlaybackState::Paused
                     } else {
@@ -548,7 +625,7 @@ impl MpvPlayer {
             "estimated-vf-fps" if prop.format == MPV_FORMAT_DOUBLE => {
                 info.fps = unsafe { *(prop.data as *const f64) };
             }
-            "video-format" if prop.format == MPV_FORMAT_STRING => {
+            "video-codec" if prop.format == MPV_FORMAT_STRING => {
                 let ptr = unsafe { *(prop.data as *const *const c_char) };
                 if !ptr.is_null() {
                     info.video_codec = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
@@ -565,6 +642,24 @@ impl MpvPlayer {
                 if !ptr.is_null() {
                     info.hwdec_active = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
                 }
+            }
+            "video-params/gamma" | "video-params/primaries" if prop.format == MPV_FORMAT_STRING => {
+                let ptr = unsafe { *(prop.data as *const *const c_char) };
+                if !ptr.is_null() {
+                    let value = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+                    if name == "video-params/gamma" { info.transfer = value; }
+                    else { info.primaries = value; }
+                }
+            }
+            "frame-drop-count" if prop.format == MPV_FORMAT_INT64 => {
+                info.dropped_frames = unsafe { *(prop.data as *const i64) };
+            }
+            "decoder-frame-drop-count" if prop.format == MPV_FORMAT_INT64 => {
+                info.decoder_drops = unsafe { *(prop.data as *const i64) };
+            }
+            "avsync" if prop.format == MPV_FORMAT_DOUBLE => {
+                let v = unsafe { *(prop.data as *const f64) };
+                info.avsync = v.is_finite().then_some(v);
             }
             "current-vo" if prop.format == MPV_FORMAT_STRING => {
                 let ptr = unsafe { *(prop.data as *const *const c_char) };
@@ -590,10 +685,16 @@ impl MpvPlayer {
         info.width = unsafe { Self::get_i64_raw(h, "width") }.unwrap_or(0) as i32;
         info.height = unsafe { Self::get_i64_raw(h, "height") }.unwrap_or(0) as i32;
         info.fps = unsafe { Self::get_double_raw(h, "estimated-vf-fps") }.unwrap_or(0.0);
-        info.video_codec = unsafe { Self::get_string_raw(h, "video-format") }.unwrap_or_default();
+        info.video_codec = unsafe { Self::get_string_raw(h, "video-codec") }.unwrap_or_default();
         info.audio_codec = unsafe { Self::get_string_raw(h, "audio-codec-name") }.unwrap_or_default();
         info.hwdec_active = unsafe { Self::get_string_raw(h, "hwdec-current") }.unwrap_or_default();
         info.vo_active = unsafe { Self::get_string_raw(h, "current-vo") }.unwrap_or_default();
+        info.transfer = unsafe { Self::get_string_raw(h, "video-params/gamma") }.unwrap_or_default();
+        info.primaries = unsafe { Self::get_string_raw(h, "video-params/primaries") }.unwrap_or_default();
+        info.dropped_frames = unsafe { Self::get_i64_raw(h, "frame-drop-count") }.unwrap_or(0);
+        info.decoder_drops = unsafe { Self::get_i64_raw(h, "decoder-frame-drop-count") }.unwrap_or(0);
+        info.avsync = unsafe { Self::get_double_raw(h, "avsync") };
+        if info.width > 0 { info!("Video source: {}x{} transfer={} primaries={}", info.width, info.height, info.transfer, info.primaries); }
         drop(info);
         drop(guard);
         self.refresh_tracks();
@@ -602,7 +703,7 @@ impl MpvPlayer {
     fn refresh_tracks(&self) {
         let guard = self.handle.lock().unwrap();
         let h = guard.0;
-        let count = unsafe { Self::get_i64_raw(h, "track-list/count") }.unwrap_or(0);
+        let count = unsafe { Self::get_i64_raw(h, "track-list/count") }.unwrap_or(0).clamp(0, 2048);
         let mut tracks = Vec::new();
         for i in 0..count {
             let id = unsafe { Self::get_i64_raw(h, &format!("track-list/{i}/id")) }.unwrap_or(0);
@@ -636,6 +737,8 @@ impl MpvPlayer {
                 title,
                 selected,
                 external,
+                forced: unsafe { Self::get_flag_raw(h, &format!("track-list/{i}/forced")) }.unwrap_or(false),
+                default_track: unsafe { Self::get_flag_raw(h, &format!("track-list/{i}/default")) }.unwrap_or(false),
                 width,
                 height,
                 channels,
@@ -648,13 +751,30 @@ impl MpvPlayer {
     // --- Low-level property & command helpers ---
 
     fn set_option_str(&self, name: &str, val: &str) {
-        let Ok(c_name) = CString::new(name) else { return };
-        let Ok(c_val) = CString::new(val) else { return };
+        if let Err(err) = self.try_set_option_str(name, val) {
+            debug!("mpv_set_option_string({name}={val}) skipped: {err}");
+        }
+    }
+
+    fn try_set_option_str(&self, name: &str, val: &str) -> Result<(), String> {
+        let c_name = CString::new(name).map_err(|err| err.to_string())?;
+        let c_val = CString::new(val).map_err(|err| err.to_string())?;
         let guard = self.handle.lock().unwrap();
         let rc = unsafe { mpv_set_option_string(guard.0, c_name.as_ptr(), c_val.as_ptr()) };
-        if rc < 0 {
-            debug!("mpv_set_option_string({}={}) skipped: {}", name, val, mpv_err_str(rc));
-        }
+        if rc < 0 { Err(mpv_err_str(rc)) } else { Ok(()) }
+    }
+
+    pub(crate) fn config_value(&self, name: &str) -> Option<String> {
+        let guard = self.handle.lock().unwrap();
+        unsafe { Self::get_string_raw(guard.0, &format!("options/{name}")) }
+    }
+
+    pub(crate) fn apply_config_value(&self, name: &str, value: &str) -> Result<(), String> {
+        let name = CString::new(format!("options/{name}")).map_err(|err| err.to_string())?;
+        let value = CString::new(value).map_err(|err| err.to_string())?;
+        let guard = self.handle.lock().unwrap();
+        let rc = unsafe { mpv_set_property_string(guard.0, name.as_ptr(), value.as_ptr()) };
+        if rc < 0 { Err(mpv_err_str(rc)) } else { Ok(()) }
     }
 
     fn observe_property(&self, name: &str, format: c_int, id: u64) {
@@ -689,7 +809,7 @@ impl MpvPlayer {
         let guard = self.handle.lock().unwrap();
         let rc = unsafe { mpv_set_property_string(guard.0, c_name.as_ptr(), c_val.as_ptr()) };
         if rc < 0 {
-            debug!("set_property_str({}={}) failed: {}", name, value, mpv_err_str(rc));
+            warn!("set_property_str({}={}) failed: {}", name, value, mpv_err_str(rc));
         }
     }
 
@@ -796,11 +916,11 @@ impl MpvPlayer {
     pub fn load_file(&self, path: &str) -> bool {
         match self.command(&["loadfile", path, "replace"]) {
             Ok(_) => {
-                info!("Loaded file: {}", path);
+                info!("Loaded media");
                 true
             }
             Err(e) => {
-                error!("Failed to load file {}: {}", path, e);
+                error!("Failed to load media: {}", e);
                 false
             }
         }
@@ -867,7 +987,7 @@ impl MpvPlayer {
     }
 
     pub fn set_volume(&self, volume: f64) {
-        self.set_property_double("volume", volume.clamp(0.0, 200.0));
+        self.set_property_double("volume", volume.clamp(0.0, 100.0));
     }
 
     pub fn toggle_mute(&self) {
@@ -905,8 +1025,8 @@ impl MpvPlayer {
         self.set_property_flag("sub-visibility", visible);
     }
 
-    pub fn add_subtitle_file(&self, path: &str) {
-        let _ = self.command(&["sub-add", path]);
+    pub fn add_subtitle_file(&self, path: &str) -> Result<(), String> {
+        self.command(&["sub-add", path])
     }
 
     pub fn cycle_video_track(&self) {
@@ -929,9 +1049,9 @@ impl MpvPlayer {
         self.set_property_flag("fullscreen", fullscreen);
     }
 
-    pub fn take_screenshot(&self, subtitles: bool) {
+    pub fn take_screenshot(&self, subtitles: bool) -> Result<(), String> {
         let mode = if subtitles { "subtitles" } else { "video" };
-        let _ = self.command(&["screenshot", mode]);
+        self.command(&["screenshot", mode])
     }
 
     pub fn playlist_next(&self) {
@@ -943,42 +1063,78 @@ impl MpvPlayer {
     }
 
     pub fn apply_settings(&self, settings: &Settings) {
-        // Video
-        self.set_property_str("hwdec", &settings.video.hwdec);
-        self.set_property_flag("interpolation", settings.video.interpolation);
-        self.set_property_str("deinterlace", &settings.video.deinterlace);
-        self.set_property_str("scale", &settings.video.scale);
-        self.set_property_str("cscale", &settings.video.cscale);
-        self.set_property_str("dscale", &settings.video.dscale);
-        self.set_property_str("tone-mapping", &settings.video.hdr_tone_mapping);
-        self.set_property_double("tone-mapping-param", settings.video.hdr_tone_mapping_param);
-        self.set_property_str("video-sync", &settings.video.video_sync);
-        self.set_property_str("background", &settings.video.background_color);
-
-        // Audio
-        if !settings.audio.ao.is_empty() {
-            self.set_property_str("ao", &settings.audio.ao);
-        }
-        if settings.audio.audio_passthrough {
-            let mut codecs = Vec::new();
-            if settings.audio.passthrough_ac3 { codecs.push("ac3"); }
-            if settings.audio.passthrough_eac3 { codecs.push("eac3"); }
-            if settings.audio.passthrough_dts { codecs.push("dts"); }
-            if settings.audio.passthrough_dts_hd { codecs.push("dts-hd"); }
-            if settings.audio.passthrough_truehd { codecs.push("truehd"); }
-            if !codecs.is_empty() {
-                self.set_property_str("audio-spdif", &codecs.join(","));
+        // Preserve explicit app-local mpv.conf overrides when normal preferences
+        // are applied, including the call immediately after startup.
+        let overrides = crate::mpv_config::load_overrides().unwrap_or_default();
+        // Keep the embedded renderer and application-managed playlist intact.
+        for arg in settings.mpv_args() {
+            if let Some((key, value)) = arg.strip_prefix("--").and_then(|s| s.split_once('=')) {
+                if matches!(key, "vo" | "gpu-api" | "gpu-context" | "shuffle" | "loop-file" | "loop-playlist" | "speed") {
+                    continue;
+                }
+                if crate::video_policy::manages(key) {
+                    // Set at startup; only the film color settings change live
+                    // via set_film_mode. Avoid re-initializing filters on EQ edits.
+                    continue;
+                }
+                if !overrides.contains_key(key) || (settings.audio.audio_passthrough && matches!(key,"audio-channels"|"audio-samplerate"|"af")) { self.set_property_str(key, value); }
             }
-        } else {
-            self.set_property_str("audio-spdif", "");
         }
+    }
 
-        // Subtitles
-        self.set_property_str("sub-font", &settings.subtitle.sub_font);
-        self.set_property_double("sub-font-size", settings.subtitle.sub_font_size as f64);
-        self.set_property_str("sub-color", &settings.subtitle.sub_color);
-        self.set_property_str("sub-border-color", &settings.subtitle.sub_border_color);
-        self.set_property_double("sub-border-size", settings.subtitle.sub_border_size as f64);
+    pub fn property(&self, name: &str) -> Option<String> {
+        let guard = self.handle.lock().unwrap();
+        unsafe { Self::get_string_raw(guard.0, name) }
+    }
+
+    pub fn chapters(&self) -> Vec<(i64, String, f64)> {
+        let guard = self.handle.lock().unwrap();
+        let h = guard.0;
+        let count = unsafe { Self::get_i64_raw(h, "chapter-list/count") }.unwrap_or(0).clamp(0, 1000);
+        (0..count).filter_map(|i| {
+            let time=unsafe { Self::get_double_raw(h, &format!("chapter-list/{i}/time")) }?;
+            let title=unsafe { Self::get_string_raw(h, &format!("chapter-list/{i}/title")) }.unwrap_or_else(||format!("Capítulo {}",i+1));
+            Some((i,title,time))
+        }).collect()
+    }
+    pub fn audio_devices(&self) -> Vec<(String,String)> {
+        let guard=self.handle.lock().unwrap(); let h=guard.0;
+        let n=unsafe{Self::get_i64_raw(h,"audio-device-list/count")}.unwrap_or(0).clamp(0,128);
+        (0..n).filter_map(|i| {
+            let name=unsafe{Self::get_string_raw(h,&format!("audio-device-list/{i}/name"))}?;
+            let desc=unsafe{Self::get_string_raw(h,&format!("audio-device-list/{i}/description"))}.unwrap_or_else(||name.clone());
+            Some((name,desc))
+        }).collect()
+    }
+    pub fn technical_details(&self) -> Vec<(&'static str,String)> {
+        let fields=[
+            ("Contêiner","file-format"),("Bitrate vídeo","video-bitrate"),("Bitrate áudio","audio-bitrate"),
+            ("FPS do contêiner","container-fps"),("Formato dos pixels","video-params/pixelformat"),
+            ("Formato GPU","video-params/hw-pixelformat"),("Matriz de cor","video-params/colormatrix"),
+            ("Faixa de cor","video-params/colorlevels"),("Aspecto","video-params/aspect"),
+            ("Formato de áudio de saída","audio-out-params/format"),("Canais de saída","audio-out-params/channel-count"),
+            ("Taxa de áudio (Hz)","audio-out-params/samplerate"),("Saída de áudio","current-ao"),
+            ("Versão MPV","mpv-version"),("Versão FFmpeg","ffmpeg-version"),("Perfil de cor","video-params/primaries")
+        ];
+        let guard=self.handle.lock().unwrap(); let h=guard.0;
+        fields.into_iter().filter_map(|(label,key)|unsafe{Self::get_string_raw(h,key)}.map(|v|(label,v))).collect()
+    }
+    pub fn set_audio_mode(&self, settings: &Settings) -> Result<(), String> {
+        let args=settings.mpv_args();
+        let value=|key:&str| args.iter().find_map(|a|a.strip_prefix("--").and_then(|s|s.split_once('=')).filter(|(k,_)|*k==key).map(|(_,v)|v));
+        // Clear PCM processing before enabling encoded audio and undo encoded audio before re-enabling PCM.
+        if settings.audio.audio_passthrough { self.apply_config_value("af","")?; }
+        else { self.apply_config_value("audio-spdif","")?; }
+        for key in ["audio-device","audio-channels","audio-samplerate","audio-spdif","af"] {
+            if let Some(v)=value(key) { self.apply_config_value(key,v).map_err(|e|format!("{key}: {e}"))?; }
+        }
+        Ok(())
+    }
+    pub fn set_film_mode(&self, enabled: bool) -> Result<(), String> {
+        let errors: Vec<_> = crate::video_policy::color_options(enabled)
+            .filter_map(|(key, value)| self.apply_config_value(key, value)
+                .err().map(|err| format!("{key}: {err}"))).collect();
+        if errors.is_empty() { Ok(()) } else { Err(errors.join(", ")) }
     }
 
     pub fn state(&self) -> PlaybackState {

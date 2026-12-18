@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 pub fn format_time(seconds: f64) -> String {
-    if seconds.is_nan() || seconds < 0.0 {
+    if !seconds.is_finite() || seconds < 0.0 {
         return "--:--".to_string();
     }
     let total_secs = seconds as u64;
@@ -74,26 +74,18 @@ pub fn parse_time_string(s: &str) -> Option<f64> {
     let s = s.trim();
     if s.is_empty() { return None; }
 
-    // Try HH:MM:SS.mmm
-    if s.contains(':') {
-        let parts: Vec<&str> = s.split(':').collect();
-        match parts.len() {
-            3 => {
-                let h = parts[0].parse::<f64>().ok()?;
-                let m = parts[1].parse::<f64>().ok()?;
-                let s = parts[2].parse::<f64>().ok()?;
-                Some(h * 3600.0 + m * 60.0 + s)
-            }
-            2 => {
-                let m = parts[0].parse::<f64>().ok()?;
-                let s = parts[1].parse::<f64>().ok()?;
-                Some(m * 60.0 + s)
-            }
-            _ => None,
+    let parts: Vec<_> = s.split(':').collect();
+    if parts.len() > 3 { return None; }
+    let mut total = 0.0;
+    for (i, part) in parts.iter().enumerate() {
+        let val: f64 = part.parse().ok()?;
+        if !val.is_finite() || val < 0.0 || (i > 0 && val >= 60.0)
+            || (i + 1 < parts.len() && val.fract() != 0.0) {
+            return None;
         }
-    } else {
-        s.parse::<f64>().ok()
+        total = total * 60.0 + val;
     }
+    total.is_finite().then_some(total)
 }
 
 pub fn human_readable_speed(bytes_per_sec: u64) -> String {
@@ -109,6 +101,7 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    if edge0 == edge1 { return if x < edge0 { 0.0 } else { 1.0 }; }
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -118,22 +111,21 @@ pub fn get_media_files_in_dir(dir: &Path, recursive: bool) -> Vec<std::path::Pat
 
     let mut files = Vec::new();
 
-    fn visit_dir(dir: &Path, files: &mut Vec<std::path::PathBuf>, recursive: bool) {
-        if let Ok(entries) = std::fs::read_dir(dir) {
+    // Iterative traversal: never follow directory symlinks or recurse on the stack.
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else { continue; };
                 let path = entry.path();
-                if path.is_dir() {
-                    if recursive {
-                        visit_dir(&path, files, true);
-                    }
-                } else if matches!(classify_media(&path), MediaKind::Video | MediaKind::Audio) {
+                if kind.is_dir() && recursive {
+                    pending.push(path);
+                } else if kind.is_file() && matches!(classify_media(&path), MediaKind::Video | MediaKind::Audio | MediaKind::Image) {
                     files.push(path);
                 }
             }
         }
     }
-
-    visit_dir(dir, &mut files, recursive);
     files.sort();
     files
 }
@@ -180,6 +172,7 @@ mod tests {
         assert_eq!(parse_time_string("01:05"), Some(65.0));
         assert_eq!(parse_time_string("1:01:01"), Some(3661.0));
         assert_eq!(parse_time_string("90"), Some(90.0));
+        for invalid in ["NaN", "inf", "-1", "1:60", "1.5:00"] { assert_eq!(parse_time_string(invalid), None); }
     }
 
     #[test]

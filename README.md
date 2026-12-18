@@ -1,5 +1,7 @@
 # Linux Media Player (Rust)
 
+**Version 1.1.0 — Cinema em Casa.** See the [major update notes](docs/MAJOR_UPDATE.md) for new controls, limitations, tests and the roadmap.
+
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
 [![MPV](https://img.shields.io/badge/MPV-latest-red.svg)](https://mpv.io/)
@@ -7,35 +9,37 @@
 
 **A native, lightweight media player for Linux written in Rust with MPV backend.**
 
-Inspired by K-Lite Codec Pack and MPC-HC, built as a single binary (~15MB) with hardware acceleration for Intel, AMD, and NVIDIA GPUs.
+Inspired by K-Lite Codec Pack and MPC-HC, built as a native executable linked to libmpv with hardware acceleration for Intel, AMD, and NVIDIA GPUs.
 
 ## ✨ Features
 
+Actual codec support and hardware acceleration depend on the installed libmpv and GPU driver. The UI uses the embedded OpenGL renderer, not a standalone Vulkan/DRM output. Some configuration fields are experimental and not exposed in the GUI. Native HDR output is not promised; the embedded player prioritizes SDR displays.
+
 ### 🎬 Video
 - **Hardware Decoding**: VA-API (Intel/AMD), VDPAU (NVIDIA/AMD), CUDA/NVDEC (NVIDIA), Vulkan Video
-- **Video Output**: gpu-next (recommended), gpu, Vulkan, Wayland, X11, DRM
-- **HDR Support**: Tone mapping (Hable, BT.2390, Reinhard, Mobius), peak detection, gamut mapping
-- **High-Quality Scaling**: EWA LanczosSharp, Spline36, Lanczos, Mitchell, Gaussian
+- **Video Output**: embedded libmpv OpenGL on Wayland/X11
+- **Film Mode**: optional lightweight static Mobius HDR-to-SDR mapping to BT.709 / BT.1886, without per-frame peak detection.
+- **Lightweight presentation**: original decoded source resolution, bilinear window fitting only; no extra upscaling, downscaling, sharpening, debanding or interpolation filters.
 - **Frame Interpolation**: Smooth motion (requires powerful GPU)
-- **Deinterlacing**: YADIF, NNEDI, Bob, Weave
+- **Deinterlacing**: libmpv deinterlacing (availability depends on build)
 - **Color Management**: ICC profiles, automatic detection
 
 ### 🔊 Audio
 - **Passthrough**: AC3, DTS, DTS-HD, TrueHD, Atmos, E-AC3 (bitstream to receiver)
 - **Output**: PipeWire, PulseAudio, JACK, ALSA
 - **Processing**: Normalization, gain, channel mapping, sample rate conversion
-- **10-Band Equalizer**: With presets (Bass Boost, Vocal, Rock, Pop, Jazz, Classical, Electronic)
+- **10-Band Equalizer**: adjustable frequency bands; EQ-enabled audio is processed at 48 kHz to keep all ten bands valid, including low-rate audio sources
 - **Audio Delay**: Fine synchronization control
 
 ### 📝 Subtitles
 - **libass Rendering**: Full ASS/SSA support with complex shaping
-- **Styling**: Font, size, weight, color, border, shadow, spacing
+- **Styling**: Font, size, color, border, shadow, spacing
 - **Positioning**: Margins, alignment (9 positions), scaling
 - **Advanced**: RTL/bidirectional text, line breaks, justification
 - **External Files**: Auto-load, manual add, encoding detection
 
 ### ⌨️ Controls
-- **MPV-style Shortcuts**: Space (play/pause), arrows (seek), +/- (volume), etc.
+- **MPV-style Shortcuts**: Space (play/pause), left/right (seek), up/down (volume), etc.
 - **Frame Stepping**: `.` (next), `,` (previous)
 - **Speed Control**: `[`/`]` (0.1x steps), `{`/`}` (0.05x), Backspace (reset)
 - **Track Cycling**: `#` (audio), `V` (subtitle), `Ctrl+#` (video)
@@ -51,12 +55,12 @@ Inspired by K-Lite Codec Pack and MPC-HC, built as a single binary (~15MB) with 
 
 ## 📦 Installation
 
-### Pre-built Binary (Recommended)
+### Pre-built Binary (when a release is available)
 ```bash
 # Download latest release
 wget https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/releases/latest/download/LinuxMediaPlayer-x86_64.AppImage
-chmod +x linux-media-player
-./linux-media-player
+chmod +x LinuxMediaPlayer-x86_64.AppImage
+./LinuxMediaPlayer-x86_64.AppImage
 ```
 
 ### From Source (Universal Linux — Debian/Ubuntu, Fedora, Arch, openSUSE, Void, Alpine)
@@ -139,25 +143,47 @@ Drag media files or folders onto the player window to add to playlist.
 
 Settings stored in `~/.config/linux-media-player/settings.json`.
 
-### Key Settings (via Preferences `Ctrl+,`)
+### Visual MPV configuration
+
+Open **Preferências (Ctrl+,) → Configurações do MPV (avançadas)**.
+Browse six categories or search by the option name. Use **Padrão** to remove
+an override, **Ligado/Desligado** for switches, or choose a preset value.
+**Salvar e aplicar** writes the standard `option=value` entries to
+`~/.config/linux-media-player/mpv.conf` (under the app's XDG config directory,
+including its Flatpak sandbox when applicable). Existing comments, unknown
+options and profiles are preserved. The previous file is backed up with a
+unique `.bak` name. Only the supported global options are executed; arbitrary
+includes, script loading, profiles and output-renderer changes are not executed.
+Advanced overrides take priority over the ordinary JSON preferences.
+
+The editor shows the current value reported by libmpv and tries applying changed
+explicit values immediately; some options require restarting the app or reopening
+media. Restoring a default requires restarting. Availability and actual rendering
+effects depend on libmpv, GPU, and the embedded renderer.
+
+Use **Importar do MPV original** to copy recognized global options from
+`~/.config/mpv/mpv.conf` into the draft; saving never modifies standalone MPV.
+Cancel discards changes that have not been saved.
+
+
+### Settings (some options are JSON-only; Preferences: `Ctrl+,`)
 
 #### Video
-- **Hardware Decoder**: auto / vaapi / vdpau / cuda / nvdec / none
-- **Video Output**: gpu-next / gpu / vulkan / wayland / x11
-- **GPU API**: auto / vulkan / opengl
+- **Hardware Decoder**: auto / vaapi / vdpau / nvdec / no
+- **Video Output**: embedded OpenGL (fixed)
 - **Tone Mapping**: clip / mobius / reinhard / hable / bt.2390
-- **Scaling**: ewa_lanczossharp / spline36 / lanczos / mitchell
+- **Performance policy**: basic bilinear sampling to fit the screen; no selectable enhancement scalers.
 - **Interpolation**: On/Off (motion smoothing)
 
 #### Audio
 - **Output**: auto / pipewire / pulse / jack / alsa
 - **Passthrough**: Enable/disable per codec (AC3, DTS, TrueHD, Atmos, E-AC3)
-- **Equalizer**: 10-band with presets
+- **Equalizer**: 10 adjustable bands
 - **Normalization**: Volume leveling
 
 #### Subtitles
 - **Font**: Noto Sans (recommended for Unicode)
-- **Size/Weight/Color**: Fully customizable
+- **Size/Color**: Fully customizable
 - **Border/Shadow**: Size, color, offset
 - **Position**: Margins, alignment
 
@@ -209,11 +235,10 @@ cargo run --features "wayland,x11" -- video.mp4
 ```bash
 ./scripts/build_linux.sh
 # Or manually:
-cargo build --release --features "wayland,x11" \
-    -C opt-level=3 -C lto=thin -C codegen-units=1 -C strip=true
+cargo build --release --features "wayland,x11"
 ```
 
-### Cross-compilation (from Linux to other architectures)
+### Cross-compilation (requires target linker and target libmpv development files)
 ```bash
 # For ARM64 (Raspberry Pi 4, etc.)
 rustup target add aarch64-unknown-linux-gnu
@@ -264,7 +289,7 @@ cargo test
 ### Code Quality
 ```bash
 cargo fmt
-cargo clippy -- -D warnings
+cargo clippy --all-targets
 ```
 
 ### Debug Logging
@@ -305,3 +330,27 @@ MIT OR Apache-2.0 License - see [LICENSE](LICENSE) for details.
 ---
 
 **Made with ❤️ for Linux users who want a K-Lite experience natively.**
+
+### Modo Filme e reprodução 4K
+
+- Use o botão **Filme: ligado/desligado** ou o menu **Vídeo**. Ligado por padrão,
+  usa uma curva Mobius estática para mapear PQ/HLG de HDR para SDR BT.709.
+  Desligado restaura a escolha automática de cores do libmpv; não garante HDR nativo.
+- A opção de decodificação **auto** tenta a GPU compatível com o codec, com
+  fallback do libmpv. A barra inferior mostra o método realmente ativo ou CPU.
+  Consulte **Exibir → Estatísticas** para ver quadros perdidos e sincronização.
+- 4K HEVC Main10 depende do suporte do hardware, drivers e bitrate do arquivo.
+  A imagem só é ajustada à área de exibição por amostragem bilinear; não há
+  redimensionamento do fluxo decodificado nem filtros de melhoria.
+- Opções antigas de escala, interpolação, filtros e HDR em mpv.conf são
+  preservadas no arquivo, mas não substituem o perfil leve. O botão Modo Filme
+  grava a escolha em settings.json.
+- O teste automatizado de orientação usa uma imagem assimétrica SDR real e
+  amostra pixels da janela. O teste HDR usa uma fonte sintética 4K HEVC Main10,
+  com OpenGL por software, não um benchmark de GPU ou de filmes de alto bitrate.
+
+## Atualização Cinema em Casa
+
+Menu **Ferramentas → Cinema e reprodução**: prioridades de idiomas, HDMI, ações ao fim,
+retomada local, miniaturas opcionais, tema e atalhos. O modo mais leve é o padrão.
+Veja [arquitetura, recursos e roadmap](docs/MAJOR_UPDATE.md).

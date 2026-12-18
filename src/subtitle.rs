@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tracing::warn;
 
 #[derive(Debug, Clone)]
 pub struct SubtitleCue {
@@ -12,7 +11,7 @@ pub struct SubtitleCue {
     pub style: Option<SubtitleStyle>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SubtitleStyle {
     pub font: String,
     pub font_size: f32,
@@ -53,8 +52,8 @@ impl Default for SubtitleTrack {
     }
 }
 
-impl SubtitleStyle {
-    pub fn default() -> Self {
+impl Default for SubtitleStyle {
+    fn default() -> Self {
         Self {
             font: "Noto Sans".to_string(),
             font_size: 55.0,
@@ -78,6 +77,7 @@ pub fn parse_subtitle_file(path: &Path) -> Result<SubtitleTrack, String> {
     let bytes = std::fs::read(path)
         .map_err(|e| format!("Failed to read subtitle file: {}", e))?;
     let text = String::from_utf8_lossy(&bytes)
+        .trim_start_matches('\u{feff}')
         .replace("\r\n", "\n")
         .replace('\r', "\n");
 
@@ -171,7 +171,7 @@ fn parse_srt_timing(line: &str) -> Option<(Duration, Duration)> {
 
     let start = parse_srt_timestamp(parts[0].trim())?;
     let end = parse_srt_timestamp(parts[1].trim().split_whitespace().next()?)?;
-    Some((start, end))
+    (end > start).then_some((start, end))
 }
 
 fn parse_srt_timestamp(s: &str) -> Option<Duration> {
@@ -182,7 +182,7 @@ fn parse_srt_timestamp(s: &str) -> Option<Duration> {
             let h = parts[0].parse::<u64>().ok()?;
             let m = parts[1].parse::<u64>().ok()?;
             let sec = parts[2].parse::<f64>().ok()?;
-            Some(Duration::from_secs(h * 3600 + m * 60) + Duration::from_secs_f64(sec))
+            checked_timestamp(h, m, sec)
         }
         _ => None,
     }
@@ -246,7 +246,7 @@ fn parse_vtt_timing(line: &str) -> Option<(Duration, Duration)> {
 
     let start = parse_vtt_timestamp(parts[0].trim())?;
     let end = parse_vtt_timestamp(parts[1].trim().split_whitespace().next()?)?;
-    Some((start, end))
+    (end > start).then_some((start, end))
 }
 
 fn parse_vtt_timestamp(s: &str) -> Option<Duration> {
@@ -256,12 +256,12 @@ fn parse_vtt_timestamp(s: &str) -> Option<Duration> {
             let h = parts[0].parse::<u64>().ok()?;
             let m = parts[1].parse::<u64>().ok()?;
             let sec = parts[2].parse::<f64>().ok()?;
-            Some(Duration::from_secs(h * 3600 + m * 60) + Duration::from_secs_f64(sec))
+            checked_timestamp(h, m, sec)
         }
         2 => {
             let m = parts[0].parse::<u64>().ok()?;
             let sec = parts[1].parse::<f64>().ok()?;
-            Some(Duration::from_secs(m * 60) + Duration::from_secs_f64(sec))
+            checked_timestamp(0, m, sec)
         }
         _ => None,
     }
@@ -309,6 +309,7 @@ fn parse_ass(text: &str) -> Result<Vec<SubtitleCue>, String> {
             ) else {
                 continue;
             };
+            if end <= start { continue; }
             let text = parts[9..].join(","); // Text field may contain commas
 
             // Strip ASS override tags
@@ -329,20 +330,15 @@ fn parse_ass(text: &str) -> Result<Vec<SubtitleCue>, String> {
 }
 
 fn parse_ass_timestamp(s: &str) -> Option<Duration> {
-    // Format: H:MM:SS.cc (centiseconds)
-    let parts: Vec<&str> = s.split(':').collect();
-    if parts.len() != 3 { return None; }
+    parse_srt_timestamp(s)
+}
 
-    let h = parts[0].parse::<u64>().ok()?;
-    let m = parts[1].parse::<u64>().ok()?;
-    let sec_part = parts[2];
-    let sec_parts: Vec<&str> = sec_part.split('.').collect();
-    let sec = sec_parts[0].parse::<u64>().ok()?;
-    let cs = if sec_parts.len() > 1 {
-        sec_parts[1].parse::<u64>().ok().unwrap_or(0)
-    } else { 0 };
-
-    Some(Duration::from_secs(h * 3600 + m * 60 + sec) + Duration::from_millis(cs * 10))
+fn checked_timestamp(hours: u64, mins: u64, seconds: f64) -> Option<Duration> {
+    if mins >= 60 || !seconds.is_finite() || !(0.0..60.0).contains(&seconds) {
+        return None;
+    }
+    let base = hours.checked_mul(3600)?.checked_add(mins * 60)?;
+    Duration::from_secs(base).checked_add(Duration::try_from_secs_f64(seconds).ok()?)
 }
 
 fn strip_ass_tags(text: &str) -> String {
@@ -384,11 +380,11 @@ fn strip_ass_tags(text: &str) -> String {
         }
     }
 
-    final_result
+    final_result.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
 }
 
 pub fn find_active_cue<'a>(track: &'a SubtitleTrack, position: Duration) -> Option<&'a SubtitleCue> {
-    track.cues.iter().find(|cue| cue.start <= position && position <= cue.end)
+    track.cues.iter().find(|cue| cue.start <= position && position < cue.end)
 }
 
 pub fn merge_subtitle_tracks(primary: &SubtitleTrack, secondary: &SubtitleTrack, position: Duration) -> Option<String> {
@@ -407,6 +403,14 @@ pub fn merge_subtitle_tracks(primary: &SubtitleTrack, secondary: &SubtitleTrack,
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn malformed_timestamps_are_rejected() {
+        for invalid in ["00:00:NaN", "00:00:-1", "00:00:inf", "18446744073709551615:00:00", "00:60:00"] {
+            assert_eq!(parse_srt_timestamp(invalid), None);
+        }
+        assert!(parse_srt_timing("00:00:05 --> 00:00:01").is_none());
+    }
 
     #[test]
     fn test_parse_srt() {

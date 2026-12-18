@@ -1,12 +1,12 @@
 [package]
 name = "linux-media-player"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Lightweight native Linux media player with MPV backend - K-Lite equivalent for Linux"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer"
 categories = ["multimedia", "gui"]
-keywords = ["media", "player", "mpv", "video", "audio", "hardware-acceleration"]
+keywords = ["media", "player", "mpv", "video", "audio"]
 
 [dependencies]
 # GUI - egui/eframe (immediate mode, native, OpenGL/glow backend for MPV render API)
@@ -14,11 +14,9 @@ eframe = { version = "0.31", default-features = false, features = [
     "default_fonts",
     "glow",
     "persistence",
-    "wayland",
-    "x11",
 ] }
 egui = "0.31"
-egui_extras = "0.31"
+raw-window-handle = "0.6"
 
 # Serialization for settings
 serde = { version = "1.0", features = ["derive"] }

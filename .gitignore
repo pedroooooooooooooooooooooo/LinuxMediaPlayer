@@ -15,8 +15,7 @@ Thumbs.db
 # Logs
 *.log
 
-# Cargo
-Cargo.lock
+# Cargo application lockfile should be committed for reproducible builds
 
 # Local config
 local_settings.json

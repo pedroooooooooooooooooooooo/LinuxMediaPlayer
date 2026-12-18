@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use serde::{Deserialize, Serialize};
-use tracing::{debug, warn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MediaKind {
@@ -103,9 +102,8 @@ impl Playlist {
     pub fn remove(&mut self, index: usize) {
         if index < self.entries.len() {
             self.entries.remove(index);
-            if self.current_index >= self.entries.len() && !self.entries.is_empty() {
-                self.current_index = self.entries.len() - 1;
-            }
+            if index < self.current_index { self.current_index -= 1; }
+            self.current_index = self.current_index.min(self.entries.len().saturating_sub(1));
         }
     }
 
@@ -117,7 +115,9 @@ impl Playlist {
     pub fn shuffle(&mut self) {
         use rand::seq::SliceRandom;
         let mut rng = rand::thread_rng();
+        let current = self.current();
         self.entries.shuffle(&mut rng);
+        self.current_index = current.and_then(|p| self.entries.iter().position(|e| e == &p)).unwrap_or(0);
     }
 }
 
@@ -152,7 +152,7 @@ pub fn is_playlist_file(path: &Path) -> bool {
         .map(|e| e.to_lowercase())
         .unwrap_or_default();
 
-    matches!(ext.as_str(), "m3u" | "m3u8" | "pls" | "xspf" | "asx" | "wpl")
+    matches!(ext.as_str(), "m3u" | "m3u8" | "pls")
 }
 
 pub fn is_subtitle_file(path: &Path) -> bool {
@@ -167,7 +167,7 @@ pub fn is_subtitle_file(path: &Path) -> bool {
 pub fn load_playlist(path: &Path) -> Result<Vec<PathBuf>, String> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read playlist: {}", e))?;
-    let base = path.parent().unwrap_or(Path::new("."));
+    let base = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut entries = Vec::new();
 
     let ext = path.extension()
@@ -175,6 +175,8 @@ pub fn load_playlist(path: &Path) -> Result<Vec<PathBuf>, String> {
         .map(|e| e.to_lowercase())
         .unwrap_or_default();
 
+    if !matches!(ext.as_str(), "m3u" | "m3u8" | "pls") { return Err(format!("Formato de playlist não suportado: {ext}")); }
+    if ext == "m3u8" && content.lines().any(|line| line.starts_with("#EXT-X-")) { return Ok(vec![path.to_path_buf()]); }
     if ext == "pls" {
         for line in content.lines() {
             let line = line.trim();
@@ -211,7 +213,7 @@ fn resolve_path(base: &Path, entry: &str) -> PathBuf {
 
 pub fn find_sidecar_subtitles(video_path: &Path) -> Vec<PathBuf> {
     let mut subtitles = Vec::new();
-    let Some(parent) = video_path.parent() else { return subtitles; };
+    let parent = video_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let Some(stem) = video_path.file_stem().and_then(|s| s.to_str()) else { return subtitles; };
     let stem_lower = stem.to_lowercase();
 
@@ -266,7 +268,7 @@ pub fn probe_media(path: &Path) -> Result<MediaItem, String> {
 
     // Try ffprobe for detailed metadata
     if let Ok(probed) = probe_with_ffprobe(path) {
-        item.duration = Some(probed.duration);
+        item.duration = (probed.duration.is_finite() && probed.duration > 0.0).then_some(probed.duration);
         item.width = probed.width;
         item.height = probed.height;
         item.fps = probed.fps;
@@ -322,6 +324,7 @@ fn probe_with_ffprobe(path: &Path) -> Result<ProbedInfo, String> {
             "-show_format",
             "-show_streams",
         ])
+        .arg("-i")
         .arg(path)
         .output()
         .map_err(|e| format!("ffprobe not found: {}", e))?;
@@ -382,7 +385,7 @@ fn probe_with_ffprobe(path: &Path) -> Result<ProbedInfo, String> {
             probed.audio_codec = format_codec(codec_name);
             let ch = stream["channels"].as_u64().unwrap_or(0);
             probed.audio_channels = channel_layout(ch);
-            probed.audio_sample_rate = stream["sample_rate"].as_u64().unwrap_or(0) as u32;
+            probed.audio_sample_rate = stream["sample_rate"].as_u64().or_else(|| stream["sample_rate"].as_str()?.parse().ok()).unwrap_or(0) as u32;
         }
     }
 
@@ -435,15 +438,15 @@ fn channel_layout(channels: u64) -> String {
 fn parse_frame_rate(rate: &str) -> f32 {
     if let Some((num, den)) = rate.split_once('/') {
         let n = num.parse::<f32>().unwrap_or(0.0);
-        let d = den.parse::<f32>().unwrap_or(1.0);
-        if d != 0.0 { n / d } else { 0.0 }
+        let d = den.parse::<f32>().unwrap_or(0.0);
+        if n.is_finite() && d.is_finite() && n >= 0.0 && d > 0.0 { n / d } else { 0.0 }
     } else {
-        0.0
+        rate.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0)
     }
 }
 
 pub fn format_duration(seconds: f64) -> String {
-    if seconds.is_nan() || seconds < 0.0 {
+    if !seconds.is_finite() || seconds < 0.0 {
         return "--:--".to_string();
     }
     let total_secs = seconds as u64;
@@ -468,6 +471,17 @@ pub fn format_bitrate(kbps: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_earlier_entry_preserves_current_file() {
+        let mut playlist = Playlist::new();
+        playlist.add_multiple(vec!["a".into(), "b".into(), "c".into()]);
+        playlist.set_index(1);
+        playlist.remove(0);
+        assert_eq!(playlist.current(), Some(PathBuf::from("b")));
+        playlist.clear();
+        assert_eq!(playlist.current_index, 0);
+    }
 
     #[test]
     fn test_classify_media() {

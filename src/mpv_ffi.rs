@@ -30,6 +30,8 @@ pub const MPV_EVENT_SHUTDOWN: c_int = 1;
 pub const MPV_EVENT_LOG_MESSAGE: c_int = 2;
 pub const MPV_EVENT_START_FILE: c_int = 6;
 pub const MPV_EVENT_END_FILE: c_int = 7;
+pub const MPV_END_FILE_REASON_EOF: c_int = 0;
+pub const MPV_END_FILE_REASON_ERROR: c_int = 4;
 pub const MPV_EVENT_FILE_LOADED: c_int = 8;
 pub const MPV_EVENT_TRACKS_CHANGED: c_int = 9;
 pub const MPV_EVENT_IDLE: c_int = 11;
@@ -46,6 +48,8 @@ pub const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
 pub const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 pub const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 pub const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
+pub const MPV_RENDER_PARAM_X11_DISPLAY: c_int = 8;
+pub const MPV_RENDER_PARAM_WL_DISPLAY: c_int = 9;
 pub const MPV_RENDER_PARAM_ADVANCED_CONTROL: c_int = 10;
 
 // mpv_render_update_flag
@@ -57,6 +61,12 @@ pub struct mpv_event {
     pub error: c_int,
     pub reply_userdata: u64,
     pub data: *mut c_void,
+}
+
+#[repr(C)]
+pub struct mpv_event_end_file {
+    pub reason: c_int,
+    pub error: c_int,
 }
 
 #[repr(C)]
@@ -85,6 +95,8 @@ pub struct mpv_opengl_init_params {
     pub get_proc_address:
         Option<unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char) -> *mut c_void>,
     pub get_proc_address_ctx: *mut c_void,
+    // Legacy libmpv 1.x reads this field; newer versions ignore it.
+    pub extra_exts: *const c_char,
 }
 
 #[repr(C)]
