@@ -30,7 +30,8 @@ jobs:
             build-essential pkg-config \
             libmpv-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libx11-dev \
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libgl1-mesa-dev libegl1-mesa-dev libfuse2t64 curl ffmpeg xvfb xauth
+            libgl1-mesa-dev libegl1-mesa-dev libfuse2t64 curl ffmpeg xvfb xauth \
+            mesa-vulkan-drivers libvulkan1 vulkan-tools
 
       - name: Check project compiles
         run: cargo check --all-targets --features "wayland,x11"
@@ -52,6 +53,9 @@ jobs:
 
       - name: Verify video orientation and 4K HDR playback
         run: bash tests/test_video_orientation.sh
+
+      - name: Vulkan GUI and gpu-next playback (Mesa lavapipe)
+        run: bash tests/test_vulkan.sh
 
       - name: Verify saved playback resume
         run: bash tests/test_resume.sh
