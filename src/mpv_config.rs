@@ -302,12 +302,12 @@ impl Editor {
         ui.small(self.path.display().to_string());
         ui.horizontal_wrapped(|ui| {
             for group in GROUPS {
-                ui.selectable_value(&mut self.group, (*group).to_owned(), *group);
+                ui.selectable_value(&mut self.group, (*group).to_owned(), *group).on_hover_text(format!("Mostrar opções de {group}."));
             }
         });
         ui.horizontal(|ui| {
             ui.label("Buscar:");
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Nome da opção ou comando"));
+            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Nome da opção ou comando")).on_hover_text("Buscar opções pelo nome ou comando MPV.");
         });
         let query = self.search.trim().to_lowercase();
         let mut visible = 0;
@@ -326,16 +326,16 @@ impl Editor {
                     let available = self.current.get(option.key).and_then(|v| v.as_deref());
                     ui.small(format!("{}  •  MPV nesta sessão: {}", option.key, available.unwrap_or("indisponível")));
                     ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut value, None, "Padrão");
+                        ui.selectable_value(&mut value, None, "Padrão").on_hover_text(option.help);
                         match option.kind {
                             Kind::Toggle => {
-                                ui.selectable_value(&mut value, Some("yes".to_owned()),"Ligado");
-                                ui.selectable_value(&mut value, Some("no".to_owned()),"Desligado");
+                                ui.selectable_value(&mut value, Some("yes".to_owned()),"Ligado").on_hover_text(option.help);
+                                ui.selectable_value(&mut value, Some("no".to_owned()),"Desligado").on_hover_text(option.help);
                             }
                             Kind::Choices(choices) => {
                                 for &choice in choices {
                                     let label = match choice { "yes"=>"Ligado", "no"=>"Desligado", "auto"=>"Automático", _=>choice };
-                                    ui.selectable_value(&mut value, Some(choice.to_owned()),label);
+                                    ui.selectable_value(&mut value, Some(choice.to_owned()),label).on_hover_text(option.help);
                                 }
                             }
                         }
@@ -353,13 +353,13 @@ impl Editor {
             if visible == 0 { ui.label("Nenhuma opção encontrada."); }
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Importar do MPV original").clicked() {
+            if ui.button("Importar do MPV original").on_hover_text("Importar opções reconhecidas do mpv.conf externo, sem modificá-lo.").clicked() {
                 if let Err(err) = self.import_standalone() { self.status = err.to_string(); self.error = true; }
             }
-            if ui.button("Recarregar arquivo").clicked() {
+            if ui.button("Recarregar arquivo").on_hover_text("Ler novamente o arquivo local e descartar alterações ainda não salvas.").clicked() {
                 match Self::open(mpv) { Ok(editor) => *self = editor, Err(err) => { self.status=err.to_string(); self.error=true; } }
             }
-            if ui.button("Restaurar padrões").clicked() {
+            if ui.button("Restaurar padrões").on_hover_text("Preparar a remoção dos ajustes explícitos após salvar.").clicked() {
                 self.draft.clear();
                 self.status = "Alterações preparadas. Salve para confirmar.".to_owned();
                 self.error = false;
@@ -372,10 +372,10 @@ impl Editor {
         }
         let mut close = false;
         ui.horizontal(|ui| {
-            if ui.add_enabled(self.saved != self.draft,egui::Button::new("Salvar e aplicar")).clicked() {
+            if ui.add_enabled(self.saved != self.draft,egui::Button::new("Salvar e aplicar")).on_hover_text("Salvar o mpv.conf local e tentar aplicar as opções durante a reprodução.").clicked() {
                 if let Err(err)=self.save(mpv) { self.status=format!("Não foi possível salvar: {err}"); self.error=true; }
             }
-            if ui.button(if self.saved == self.draft { "Fechar" } else { "Cancelar alterações" }).clicked() { close = true; }
+            if ui.button(if self.saved == self.draft { "Fechar" } else { "Cancelar alterações" }).on_hover_text("Fechar sem salvar mudanças pendentes.").clicked() { close = true; }
         });
         close
     }

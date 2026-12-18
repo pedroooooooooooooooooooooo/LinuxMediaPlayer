@@ -187,8 +187,8 @@ fn apply_dark_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
 
     style.visuals.dark_mode = true;
-    style.visuals.panel_fill = egui::Color32::from_rgb(0x12, 0x12, 0x12);
-    style.visuals.window_fill = egui::Color32::from_rgb(0x18, 0x18, 0x18);
+    style.visuals.panel_fill = egui::Color32::from_rgb(21, 25, 34);
+    style.visuals.window_fill = egui::Color32::from_rgb(27, 32, 43);
     style.visuals.faint_bg_color = egui::Color32::from_rgb(0x1a, 0x1a, 0x1a);
     style.visuals.extreme_bg_color = egui::Color32::from_rgb(0x0d, 0x0d, 0x0d);
 
@@ -205,7 +205,7 @@ fn apply_dark_theme(ctx: &egui::Context) {
     style.visuals.widgets.active.bg_stroke =
         egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x66, 0x66, 0x66));
 
-    style.visuals.selection.bg_fill = egui::Color32::from_rgb(0x00, 0x78, 0xd7);
+    style.visuals.selection.bg_fill = egui::Color32::from_rgb(36, 91, 172);
     style.visuals.selection.stroke =
         egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x00, 0x5a, 0x9e));
 
@@ -218,5 +218,7 @@ fn apply_dark_theme(ctx: &egui::Context) {
     style.spacing.menu_margin = egui::Margin::same(4);
     style.spacing.scroll = egui::style::ScrollStyle::solid();
 
+    style.interaction.tooltip_delay = 0.35;
+    style.spacing.tooltip_width = 300.0;
     ctx.set_style(style);
 }

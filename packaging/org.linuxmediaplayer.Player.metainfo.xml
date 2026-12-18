@@ -42,6 +42,11 @@
   <url type="donation">https://github.com/sponsors/pedroooooooooooooooooooooo</url>
 
   <releases>
+    <release version="1.2.0" date="2026-12-18">
+      <description>
+        <p>Compact interface with contextual tooltips, simplified playback controls and manual CPU/GPU selection. Retains the lightweight OpenGL/libmpv playback engine.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-18">
       <description>
         <p>Cinema em Casa update</p>
