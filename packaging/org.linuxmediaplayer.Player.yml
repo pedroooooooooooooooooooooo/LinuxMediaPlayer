@@ -57,6 +57,7 @@ modules:
     config-opts:
       - --libdir=lib
       - -Dlibmpv=true
+      - -Dvulkan=enabled
       - -Dcplayer=false
       - -Dtests=false
       - -Dmanpage-build=disabled
