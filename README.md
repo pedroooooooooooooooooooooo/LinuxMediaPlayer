@@ -354,3 +354,14 @@ MIT OR Apache-2.0 License - see [LICENSE](LICENSE) for details.
 Menu **Ferramentas → Cinema e reprodução**: prioridades de idiomas, HDMI, ações ao fim,
 retomada local, miniaturas opcionais, tema e atalhos. O modo mais leve é o padrão.
 Veja [arquitetura, recursos e roadmap](docs/MAJOR_UPDATE.md).
+
+
+## Seleção manual de decodificação CPU/GPU
+
+Abra **Vídeo → Decodificação CPU / GPU** (ou Preferências / menu de contexto).
+Escolha CPU (software), GPU automática, VAAPI, NVDEC, VDPAU ou modos com
+cópia. Clique em Aplicar e salvar. A seleção é persistida no mpv.conf
+próprio do aplicativo, preservando outras opções e perfis. A interface
+mostra o método solicitado e o método efetivamente utilizado pelo MPV;
+um método indisponível pode cair para CPU. Reabra a mídia se necessário.
+O renderizador OpenGL permanece independente da escolha de decodificação.
