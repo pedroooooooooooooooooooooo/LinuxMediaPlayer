@@ -42,7 +42,7 @@ impl CinemaProfile {
     fn validate(&self)->Result<(),String>{
         if self.version!=1 || !crate::cinema::language_list_valid(&self.audio_language)
             || !crate::cinema::language_list_valid(&self.subtitle_language)
-            || !matches!(self.hwdec.as_str(),"auto"|"auto-safe"|"auto-copy"|"vaapi"|"vaapi-copy"|"vdpau"|"vdpau-copy"|"nvdec"|"nvdec-copy"|"no")
+            || !matches!(self.hwdec.as_str(),"auto"|"auto-safe"|"auto-copy"|"vaapi"|"vaapi-copy"|"vdpau"|"vdpau-copy"|"nvdec"|"nvdec-copy"|"vulkan"|"vulkan-copy"|"no")
             || !matches!(self.channels.as_str(),"auto"|"auto-safe"|"stereo"|"5.1"|"7.1")
             || !matches!(self.theme.as_str(),"dark"|"light"|"system") {
             return Err("Perfil incompatível ou inválido".to_owned());
