@@ -1,5 +1,7 @@
 # Linux Media Player (Rust)
 
+**Version 1.1.0 — Cinema em Casa.** See the [major update notes](docs/MAJOR_UPDATE.md) for new controls, limitations, tests and the roadmap.
+
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org/)
 [![MPV](https://img.shields.io/badge/MPV-latest-red.svg)](https://mpv.io/)
