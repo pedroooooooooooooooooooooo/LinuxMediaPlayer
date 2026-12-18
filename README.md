@@ -365,3 +365,15 @@ próprio do aplicativo, preservando outras opções e perfis. A interface
 mostra o método solicitado e o método efetivamente utilizado pelo MPV;
 um método indisponível pode cair para CPU. Reabra a mídia se necessário.
 O renderizador OpenGL permanece independente da escolha de decodificação.
+
+
+## v1.2.0 — Interface compacta
+
+Interface nativa renovada, com barra de reprodução compacta e responsiva,
+acesso direto ao Modo Filme, decodificador CPU/GPU e tela cheia, volume
+por clique/arraste e ajuda ao passar o mouse sobre controles e opções.
+A janela vazia apresenta acesso direto para abrir arquivos. Os controles
+avançados continuam nos menus (o botão de menu no título permite ocultá-los).
+Em telas estreitas, o atalho HDMI fica no menu Áudio e o avanço de quadro
+está no menu Reprodução. Mantém libmpv/OpenGL e política de vídeo leve;
+não adiciona dependências gráficas, animações de espera ou shaders.
