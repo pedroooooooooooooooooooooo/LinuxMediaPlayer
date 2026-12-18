@@ -33,7 +33,7 @@ macro_rules! choices {
 
 const GROUPS: &[&str] = &["Vídeo", "Áudio", "Legendas", "Rede e cache", "Reprodução"];
 static OPTIONS: &[OptionSpec] = &[
-    choices!("Vídeo","hwdec","Decodificação por hardware","Usa a GPU para decodificar. Automático escolhe um método disponível.",["auto","auto-copy","vaapi","vaapi-copy","vdpau","vdpau-copy","nvdec","nvdec-copy","no"]),
+    choices!("Vídeo","hwdec","Decodificação por hardware","Usa a GPU para decodificar. Automático escolhe um método disponível.",["auto","auto-safe","auto-copy","vaapi","vaapi-copy","vdpau","vdpau-copy","nvdec","nvdec-copy","no"]),
     toggle!("Áudio","audio-pitch-correction","Preservar o tom da voz","Evita alterar o tom do áudio quando a velocidade muda."),
     toggle!("Áudio","audio-exclusive","Modo exclusivo","Pode impedir outros aplicativos de usar o dispositivo; depende do driver."),
     choices!("Áudio","audio-channels","Canais de áudio","Deixe em automático se não tiver um sistema surround.",["auto","auto-safe","stereo","5.1","7.1"]),
@@ -192,6 +192,40 @@ fn save_document(path: &Path, expected: &Option<String>, updated: &str) -> io::R
     })();
     if result.is_err() { let _ = fs::remove_file(&temp); }
     result
+}
+
+/// Change only the global hwdec option, preserving comments, unrelated
+/// settings and profiles. Persist in the same file used by the visual editor.
+fn set_hwdec_at(path: &Path, mode: &str, previous: &str,
+    mut apply: impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
+    if !valid("hwdec", mode) { return Err("Decodificador inválido".into()); }
+    let original = read_optional(path).map_err(|e| e.to_string())?;
+    let initial = original.as_deref().unwrap_or("# Opções avançadas do Linux Media Player\n");
+    let before = parse(initial);
+    let mut after = before.clone();
+    after.insert("hwdec".into(), mode.into());
+    let updated = update_text(initial, &before, &after);
+
+    // MPV accepts this property at runtime. Never save a rejected choice.
+    apply(mode)?;
+    if original.as_deref() != Some(updated.as_str()) {
+        if let Err(err) = save_document(path, &original, &updated) {
+            let rollback = apply(previous);
+            return Err(match rollback {
+                Ok(()) => format!("Não foi possível salvar: {err}. Modo anterior restaurado."),
+                Err(rollback) => format!("Não foi possível salvar: {err}. Falha ao restaurar: {rollback}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn select_hwdec(mpv: &MpvPlayer, mode: &str) -> Result<(), String> {
+    let path = config_path().map_err(|e| e.to_string())?;
+    let previous = mpv.config_value("hwdec").ok_or("MPV não retornou o decodificador atual")?;
+    set_hwdec_at(&path, mode, &previous, |value| mpv.apply_config_value("hwdec", value))?;
+    tracing::info!("Manual decoder selected: {mode}");
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -392,6 +426,36 @@ mod tests {
         assert_eq!(fs::read_to_string(backup.path()).unwrap(),"hwdec=auto\n");
         fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn manual_selection_preserves_global_options_and_profiles() {
+        let dir = std::env::temp_dir().join(format!("lmp-hwdec-{:016x}",rand::random::<u64>()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("mpv.conf");
+        let original = "# comment\nhwdec=auto\ncache=yes\n[cinema]\nhwdec=nvdec\n";
+        fs::write(&path, original).unwrap();
+        let mut calls = Vec::new();
+        set_hwdec_at(&path, "no", "auto", |v| { calls.push(v.to_owned()); Ok(()) }).unwrap();
+        assert_eq!(calls, vec!["no"]);
+        let selected = fs::read_to_string(&path).unwrap();
+        assert_eq!(parse(&selected)["hwdec"], "no");
+        assert_eq!(parse(&selected)["cache"], "yes");
+        assert!(selected.contains("[cinema]\nhwdec=nvdec\n"));
+        assert!(selected.contains("# comment"));
+        assert!(set_hwdec_at(&path, "invalid", "no", |_| panic!("invalid choice applied")).is_err());
+        assert!(set_hwdec_at(&path, "vaapi", "no", |_| Err("rejected".into())).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), selected);
+        let mut calls = Vec::new();
+        let result = set_hwdec_at(&path, "auto-safe", "no", |v| {
+            calls.push(v.to_owned());
+            if v == "auto-safe" { fs::write(&path, "# externally changed\nhwdec=no\n").unwrap(); }
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, vec!["auto-safe", "no"]);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# externally changed\nhwdec=no\n");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn catalog_keys_unique_and_values_safe() {
         let mut keys=std::collections::HashSet::new();

@@ -82,6 +82,29 @@ pub struct HwdecInfo {
     pub gpu_api: String,
 }
 
+/// hwdec-current is unavailable until a decoder is loaded. An empty
+/// value is not evidence of CPU decoding.
+pub fn decoder_status(active: &str) -> String {
+    match active {
+        "" => "Aguardando vídeo / indisponível".to_owned(),
+        "no" | "false" | "none" => "CPU (software)".to_owned(),
+        method => format!("GPU ({method})"),
+    }
+}
+
+#[cfg(test)]
+mod decoder_status_tests {
+    use super::decoder_status;
+    #[test]
+    fn reports_actual_decoder_without_guessing_on_unavailable_property() {
+        assert_eq!(decoder_status(""), "Aguardando vídeo / indisponível");
+        assert_eq!(decoder_status("no"), "CPU (software)");
+        assert_eq!(decoder_status("false"), "CPU (software)");
+        assert_eq!(decoder_status("vaapi"), "GPU (vaapi)");
+        assert_eq!(decoder_status("nvdec-copy"), "GPU (nvdec-copy)");
+    }
+}
+
 impl Default for MediaInfo {
     fn default() -> Self {
         Self {
@@ -1149,9 +1172,7 @@ impl MpvPlayer {
         let guard = self.handle.lock().unwrap();
         let h = guard.0;
         let requested = unsafe { Self::get_string_raw(h, "hwdec") }.unwrap_or_default();
-        let active = unsafe { Self::get_string_raw(h, "hwdec-current") }
-            .or_else(|| unsafe { Self::get_string_raw(h, "hwdec-active") })
-            .unwrap_or_default();
+        let active = unsafe { Self::get_string_raw(h, "hwdec-current") }.unwrap_or_default();
         let vo = unsafe { Self::get_string_raw(h, "current-vo") }.unwrap_or_default();
         let gpu_api = unsafe { Self::get_string_raw(h, "gpu-api") }.unwrap_or_default();
         HwdecInfo {

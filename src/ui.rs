@@ -165,6 +165,7 @@ struct LayoutRects {
 enum ModalDialog {
     OpenUrl { input: String },
     Preferences,
+    Decoder { draft: Option<String>, status: Option<(String, bool)> },
     MpvOptions(crate::mpv_config::Editor),
     MediaInfo,
     CodecInfo,
@@ -1143,6 +1144,10 @@ impl App {
                                 self.toggle_fullscreen(ctx);
                                 close_menu = true;
                             }
+                            if ui.button("Decodificação CPU / GPU...").clicked() {
+                                self.modal = Some(ModalDialog::Decoder { draft: None, status: None });
+                                close_menu = true;
+                            }
                             let film = self.settings.lock().unwrap().video.film_mode;
                             if ui.selectable_label(film, "Modo Filme (HDR → SDR)").clicked() {
                                 self.toggle_film_mode();
@@ -1775,9 +1780,11 @@ impl App {
             let info = self.mpv.media_info();
             let mut badges = Vec::new();
             if info.width > 0 {
-                let active = !matches!(info.hwdec_active.as_str(), "" | "no" | "none");
-                badges.push((if active { format!("GPU: {}", info.hwdec_active) } else { "CPU".to_string() },
-                    if active { Color32::from_rgb(0x60, 0xc0, 0xff) } else { col }));
+                let active = !matches!(info.hwdec_active.as_str(), "" | "no" | "false" | "none");
+                let decoder = if active { format!("GPU: {}", info.hwdec_active) }
+                    else if info.hwdec_active.is_empty() { "DEC: —".to_owned() }
+                    else { "DEC: CPU".to_owned() };
+                badges.push((decoder, if active { Color32::from_rgb(0x60, 0xc0, 0xff) } else { col }));
                 badges.push((format!("{}x{}", info.width, info.height), col));
                 if let Some(track) = info.track_list.iter().find(|t| t.track_type == "video" && t.selected) {
                     badges.push((track.codec.to_uppercase(), col));
@@ -2161,6 +2168,10 @@ impl App {
                         self.toggle_fullscreen(ctx);
                         close = true;
                     }
+                    if ui.button("Decodificação CPU / GPU...").clicked() {
+                        self.modal = Some(ModalDialog::Decoder { draft: None, status: None });
+                        close = true;
+                    }
                     if ui.button("⚙ Preferências").clicked() {
                         self.modal = Some(ModalDialog::Preferences);
                         close = true;
@@ -2220,6 +2231,58 @@ impl App {
                     next_modal = Some(ModalDialog::OpenUrl { input });
                 }
             }
+            ModalDialog::Decoder { draft, mut status } => {
+                let hw = self.mpv.get_hwdec_info();
+                let mut requested = draft.unwrap_or_else(|| hw.requested.clone());
+                egui::Window::new("Decodificação CPU / GPU")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .default_width(430.0)
+                    .max_height((ctx.screen_rect().height()-40.).max(180.))
+                    .vscroll(true)
+                    .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                    .show(ctx, |ui| {
+                        ui.label(format!("Solicitado: {}", if hw.requested.is_empty() { "-" } else { &hw.requested }));
+                        ui.strong(format!("Em uso: {}", crate::core::decoder_status(&hw.active)));
+                        ui.small("A seleção controla a decodificação. A renderização de vídeo continua em OpenGL.");
+                        ui.separator();
+                        for (value, name, tip) in [
+                            ("auto", "GPU — Automático (recomendado)", "MPV escolhe a aceleração disponível."),
+                            ("auto-safe", "GPU — Automático seguro", "Tenta apenas métodos considerados seguros pelo MPV."),
+                            ("no", "CPU — Software", "Força decodificação na CPU; pode ser mais lenta em 4K."),
+                            ("vaapi", "VAAPI — Intel / AMD", "Tenta decodificar na GPU sem cópia de volta à RAM."),
+                            ("nvdec", "NVDEC — NVIDIA", "Tenta usar o decodificador dedicado da NVIDIA."),
+                            ("vdpau", "VDPAU — GPUs compatíveis", "Backend legado, depende do driver e da integração OpenGL."),
+                            ("auto-copy", "GPU — Automático com cópia", "Decodifica na GPU e copia os quadros para RAM."),
+                            ("vaapi-copy", "VAAPI com cópia", "Usa a GPU e copia quadros para RAM quando a integração direta não funciona."),
+                            ("nvdec-copy", "NVDEC com cópia", "Usa a GPU NVIDIA e copia quadros para RAM."),
+                            ("vdpau-copy", "VDPAU com cópia", "Usa VDPAU e copia quadros para RAM."),
+                        ] {
+                            ui.radio_value(&mut requested, value.to_owned(), name).on_hover_text(tip);
+                        }
+                        ui.separator();
+                        if ui.button("Aplicar e salvar").clicked() {
+                            match crate::mpv_config::select_hwdec(&self.mpv, &requested) {
+                                Ok(()) => {
+                                    self.settings.lock().unwrap().video.hwdec = requested.clone();
+                                    status = Some(("Modo solicitado salvo. Verifique o decodificador em uso; se necessário, reabra o vídeo.".into(), false));
+                                }
+                                Err(err) => status = Some((err, true)),
+                            }
+                        }
+                        ui.small("Mesmo com GPU selecionada, o MPV pode recorrer à CPU se o codec ou driver for incompatível.");
+                        if let Some((message, error)) = &status {
+                            if *error { ui.colored_label(ui.visuals().error_fg_color, message.as_str()); }
+                            else { ui.label(message.as_str()); }
+                        }
+                        if ui.button("Fechar").clicked() { next_modal = None; }
+                    });
+                if next_modal.is_some() {
+                    // Apply immediately when selecting an option? No: the draft
+                    // survives repaints so the user explicitly confirms.
+                    next_modal = Some(ModalDialog::Decoder { draft: Some(requested), status });
+                }
+            }
             ModalDialog::Preferences => {
                 egui::Window::new("Preferências")
                     .open(&mut open)
@@ -2234,18 +2297,11 @@ impl App {
                             }
                         }
                         ui.small("mpv.conf tem prioridade nas opções comuns. O perfil leve é protegido.");
-                        let mut settings = self.settings.lock().unwrap();
                         ui.heading("Vídeo");
-                        ui.horizontal(|ui| {
-                            ui.label("Decodificador Hardware:");
-                            egui::ComboBox::from_id_salt("hwdec_combo")
-                                .selected_text(&settings.video.hwdec)
-                                .show_ui(ui, |ui| {
-                                    for opt in ["auto", "auto-copy", "vaapi", "vaapi-copy", "vdpau", "vdpau-copy", "nvdec", "nvdec-copy", "no"] {
-                                        ui.selectable_value(&mut settings.video.hwdec, opt.to_string(), opt);
-                                    }
-                                });
-                        });
+                        if ui.button("Decodificação CPU / GPU...").clicked() {
+                            next_modal = Some(ModalDialog::Decoder { draft: None, status: None });
+                        }
+                        let mut settings = self.settings.lock().unwrap();
                         ui.small("Ajuste HDR → SDR pelo botão Modo Filme na barra de reprodução.");
                         ui.small("Sem filtros de ampliação, nitidez ou interpolação.");
                         ui.separator();
@@ -2382,7 +2438,8 @@ impl App {
                         ui.label(format!("Resolução: {}x{} @ {:.2} fps", info.width, info.height, info.fps));
                         ui.label(format!("Codec de Vídeo: {}", if info.video_codec.is_empty() { "-" } else { &info.video_codec }));
                         ui.label(format!("Codec de Áudio: {}", if info.audio_codec.is_empty() { "-" } else { &info.audio_codec }));
-                        ui.label(format!("HWDec (solicitado / ativo): {} / {}", hw.requested, if hw.active.is_empty() { "nenhum" } else { &hw.active }));
+                        ui.label(format!("Decodificação solicitada: {}", hw.requested));
+                        ui.label(format!("Decodificação efetiva: {}", crate::core::decoder_status(&hw.active)));
                         ui.label(format!("VO ativo: {}", if hw.vo.is_empty() { "-" } else { &hw.vo }));
                         ui.label(format!("Transferência: {} | Cores: {}", info.transfer, info.primaries));
                         ui.label(format!("Quadros perdidos: reprodução {} | decodificador {}", info.dropped_frames, info.decoder_drops));
