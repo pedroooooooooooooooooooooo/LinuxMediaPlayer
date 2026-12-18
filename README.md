@@ -354,3 +354,15 @@ MIT OR Apache-2.0 License - see [LICENSE](LICENSE) for details.
 Menu **Ferramentas → Cinema e reprodução**: prioridades de idiomas, HDMI, ações ao fim,
 retomada local, miniaturas opcionais, tema e atalhos. O modo mais leve é o padrão.
 Veja [arquitetura, recursos e roadmap](docs/MAJOR_UPDATE.md).
+
+
+## Vulkan experimental — fase 1
+
+Nas Preferências, escolha **Vulkan experimental (duas janelas)** e reinicie
+ou execute `linux-media-player --vulkan filme.mkv`.
+A interface usa **egui/wgpu sobre Vulkan**; o libmpv usa uma janela nativa
+separada com `vo=gpu-next` e `gpu-api=vulkan`.
+O seletor de decodificação permite `vulkan` e `vulkan-copy`, além de VAAPI,
+NVDEC e automático. Vulkan Video exige GPU, driver e codec compatíveis.
+Para voltar à interface OpenGL integrada, inicie com `--opengl`.
+Veja [o plano técnico e os testes](docs/VULKAN.md).
