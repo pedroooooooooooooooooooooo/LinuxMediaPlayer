@@ -53,6 +53,9 @@ jobs:
       - name: Verify video orientation and 4K HDR playback
         run: bash tests/test_video_orientation.sh
 
+      - name: Verify saved playback resume
+        run: bash tests/test_resume.sh
+
       - name: Build AppImage
         run: |
           chmod +x scripts/build_appimage.sh

@@ -13,7 +13,7 @@ use eframe::egui_glow;
 use eframe::glow::{self, HasContext as _};
 use raw_window_handle::HasDisplayHandle as _;
 
-use crate::config::{Settings, SharedSettings};
+use crate::config::{Settings, SharedSettings, EndAction};
 use crate::core::{MediaInfo, MpvPlayer, PlaybackState, PlayerEvent};
 use crate::media::{
     classify_media, is_playlist_file, is_subtitle_file, load_playlist,
@@ -45,6 +45,10 @@ enum DialogResult {
     Files(Vec<PathBuf>),
     Folder(PathBuf),
     Subtitle(PathBuf),
+    Shader(PathBuf),
+    ImportProfile(PathBuf),
+    ExportProfile(PathBuf),
+    ExportDiagnostics(PathBuf),
 }
 
 struct MpvGlState {
@@ -168,6 +172,7 @@ enum ModalDialog {
     Shortcuts,
     About,
     Equalizer,
+    CinemaOptions { draft: Settings },
 }
 
 pub struct App {
@@ -192,6 +197,23 @@ pub struct App {
     current_media: Option<MediaItem>,
     playlist: Playlist,
     pending_subtitles: Vec<PathBuf>,
+    history: crate::session::History,
+    resume_path: Option<PathBuf>,
+    resume_saved: Instant,
+    playlist_query: String,
+    ab_a: Option<f64>,
+    ab_b: Option<f64>,
+    extras_key: Option<(i32,i32,bool,bool,bool,bool,String)>,
+    shader_active: bool,
+    rotation: i32,
+    zoom: f64,
+    preview_candidate: Option<(crate::thumbnail::Key, Instant)>,
+    preview_worker: Option<Receiver<crate::thumbnail::ResultFrame>>,
+    preview_result: Option<(crate::thumbnail::Key, Result<egui::TextureHandle,String>)>,
+    diagnostics: Vec<(&'static str,String)>,
+    diagnostic_updated: Instant,
+    playback_errors: std::collections::VecDeque<String>,
+
 
     // UI state
     show_playlist: bool,
@@ -229,6 +251,7 @@ impl App {
             tracing::warn!("CreationContext::get_proc_address unavailable; video rendering disabled");
         }
 
+        if settings.ui.theme=="light"{cc.egui_ctx.set_theme(egui::Theme::Light);cc.egui_ctx.set_visuals(egui::Visuals::light());}
         let show_playlist = false;
         let shared_settings = Arc::new(Mutex::new(settings));
         let (dialog_tx, dialog_rx) = mpsc::channel();
@@ -249,6 +272,16 @@ impl App {
             current_media: None,
             playlist: Playlist::new(),
             pending_subtitles: Vec::new(),
+            history: crate::session::History::load(),
+            resume_path: None,
+            resume_saved: Instant::now(),
+            playlist_query: String::new(),
+            ab_a: None, ab_b: None,
+            extras_key: None, shader_active: false, rotation: 0, zoom: 0.0,
+            preview_candidate: None, preview_worker: None, preview_result: None,
+            diagnostics: Vec::new(), diagnostic_updated: Instant::now()-Duration::from_secs(2),
+            playback_errors: std::collections::VecDeque::new(),
+
             show_playlist,
             show_nav: false,
             dragging_seek: false,
@@ -390,10 +423,128 @@ impl App {
                         self.pending_subtitles.push(sub);
                     }
                 }
+                DialogResult::Shader(path)=>{
+                    if let Some(p)=crate::cinema::local_shader(&path.to_string_lossy()){
+                        if let Some(ModalDialog::CinemaOptions { draft })=self.modal.as_mut(){draft.video.fsr_path=p;}
+                        else {let mut settings=self.settings.lock().unwrap().clone();settings.video.fsr_path=p;
+                        match settings.save(){Ok(())=>{*self.settings.lock().unwrap()=settings;self.extras_key=None;self.flash_osd("Shader selecionado");},Err(e)=>self.flash_osd(&e.to_string())}}
+                    }else{self.flash_osd("Arquivo GLSL inválido");}
+                }
+                DialogResult::ImportProfile(path)=>{
+                    let mut settings=self.settings.lock().unwrap().clone();
+                    let result=crate::profile::CinemaProfile::read(&path).and_then(|p|p.apply(&mut settings)).and_then(|_|settings.save().map_err(|e|e.to_string()));
+                    match result{
+                        Ok(())=>{self.mpv.apply_settings(&settings); let audio=self.mpv.set_audio_mode(&settings); *self.settings.lock().unwrap()=settings; self.extras_key=None;
+                            self.flash_osd(if audio.is_ok(){"Perfil importado"}else{"Perfil salvo; reinicie para aplicar o áudio"});},
+                        Err(e)=>self.flash_osd(&format!("Perfil: {e}")),
+                    }
+                }
+                DialogResult::ExportProfile(path)=>{
+                    let profile=crate::profile::CinemaProfile::from_settings(&self.settings.lock().unwrap());
+                    let result=profile.write(&path);self.flash_osd(&result.map(|_|"Perfil exportado".to_owned()).unwrap_or_else(|e|e));
+                }
+                DialogResult::ExportDiagnostics(path)=>{
+                    let result=crate::session::atomic_write(&path,self.diagnostic_text().as_bytes());
+                    self.flash_osd(&result.map(|_|"Diagnóstico exportado".to_owned()).unwrap_or_else(|e|e.to_string()));
+                }
+
             }
         }
     }
 
+    fn persist_resume(&mut self) {
+        if !self.settings.lock().unwrap().playback.remember_position { return; }
+        if let Some(path)=self.resume_path.as_ref() {
+            self.history.remember(path,self.position,self.duration);
+            if let Err(err)=self.history.save(){tracing::warn!("Resume: {err}");}
+        }
+        self.resume_saved=Instant::now();
+    }
+    fn clear_ab(&mut self) {
+        self.ab_a=None; self.ab_b=None;
+        let _=self.mpv.command(&["set","ab-loop-a","no"]);
+        let _=self.mpv.command(&["set","ab-loop-b","no"]);
+    }
+    fn toggle_ab(&mut self) {
+        if self.duration<=0.0 { return; }
+        if self.ab_b.is_some(){self.clear_ab();self.flash_osd("Repetição A–B desativada");}
+        else if let Some(a)=self.ab_a{
+            if self.position<=a+0.25 { self.flash_osd("Marque B depois de A");return; }
+            if self.mpv.command(&["set","ab-loop-b",&self.position.to_string()]).is_ok(){
+                self.ab_b=Some(self.position); self.flash_osd("Repetição A–B ligada");
+            }
+        }else if self.mpv.command(&["set","ab-loop-a",&self.position.to_string()]).is_ok(){
+            self.ab_a=Some(self.position);self.flash_osd("Ponto A marcado; marque B");
+        }
+    }
+    fn clear_shader(&mut self) {
+        if self.shader_active {
+            if self.mpv.apply_config_value("glsl-shaders","").is_ok(){self.shader_active=false;}
+            else {tracing::warn!("Could not clear shader");}
+        }
+        self.extras_key=None;
+    }
+    fn apply_video_extras(&mut self, ctx:&Context) {
+        let info=self.mpv.media_info();
+        let settings=self.settings.lock().unwrap().clone();
+        let area=self.layout(ctx.screen_rect()).video.size()*ctx.pixels_per_point();
+        let allowed=crate::cinema::allow_shader(settings.video.film_mode,settings.video.fsr_enabled,info.width,info.height,area.x,area.y)
+            && self.current_media.is_some();
+        let key=(info.width,info.height,allowed,settings.video.film_mode,settings.video.dynamic_hdr,crate::video_policy::is_hdr(&info.transfer),settings.video.fsr_path.clone());
+        if self.extras_key.as_ref()==Some(&key){return;}
+        self.extras_key=Some(key);
+        let dynamic=!settings.video.film_mode && settings.video.dynamic_hdr && crate::video_policy::is_hdr(&info.transfer);
+        if dynamic {
+            for (k,v) in [("target-prim","bt.709"),("target-trc","bt.1886"),("tone-mapping","bt.2390"),("hdr-compute-peak","yes")] {
+                if let Err(e)=self.mpv.apply_config_value(k,v){tracing::warn!("HDR {k}: {e}");}
+            }
+        }else{
+            let _=self.mpv.set_film_mode(settings.video.film_mode);
+            let _=self.mpv.apply_config_value("hdr-compute-peak","no");
+        }
+        let wanted=if allowed{crate::cinema::shader_for(&settings,info.width,info.height,area.x,area.y)}else{None};
+        if let Some(path)=wanted{
+            if self.mpv.apply_config_value("glsl-shaders",&path).is_ok(){self.shader_active=true;}
+            else {self.shader_active=false;self.flash_osd("Shader indisponível neste renderizador");}
+        }else if self.shader_active {
+            if self.mpv.apply_config_value("glsl-shaders","").is_ok(){self.shader_active=false;}
+        }
+    }
+    fn toggle_passthrough(&mut self) {
+        let mut settings=self.settings.lock().unwrap().clone();
+        settings.audio.audio_passthrough=!settings.audio.audio_passthrough;
+        if let Err(err)=self.mpv.set_audio_mode(&settings){
+            let previous=self.settings.lock().unwrap().clone();
+            let _=self.mpv.set_audio_mode(&previous);
+            self.flash_osd(&format!("HDMI não aplicado: {err}"));return;
+        }
+        if let Err(e)=settings.save(){
+            let previous=self.settings.lock().unwrap().clone();let _=self.mpv.set_audio_mode(&previous);
+            self.flash_osd(&format!("Falha ao salvar: {e}"));return;
+        }
+        let enabled=settings.audio.audio_passthrough;
+        *self.settings.lock().unwrap()=settings;
+        self.flash_osd(if enabled{"HDMI: passthrough solicitado; verifique a saída ativa"}else{"HDMI: áudio PCM"});
+    }
+    fn profile_dialog(&self, kind:u8) {
+        let tx=self.dialog_tx.clone();
+        std::thread::spawn(move||{
+            let file=match kind {
+                0=>rfd::FileDialog::new().add_filter("GLSL",&["glsl"]).pick_file(),
+                1=>rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file(),
+                2=>rfd::FileDialog::new().set_file_name("cinema-profile.json").add_filter("JSON",&["json"]).save_file(),
+                _=>rfd::FileDialog::new().set_file_name("diagnostico.txt").add_filter("Texto",&["txt"]).save_file(),
+            };
+            if let Some(path)=file {let _=tx.send(match kind {0=>DialogResult::Shader(path),1=>DialogResult::ImportProfile(path),2=>DialogResult::ExportProfile(path),_=>DialogResult::ExportDiagnostics(path)});}
+        });
+    }
+    fn diagnostic_text(&self)->String{
+        let info=self.mpv.media_info();
+        let mut text=format!("Linux Media Player - diagnóstico\nResolução: {}x{}\nVídeo: {}\nÁudio: {}\nHWDec: {}\nQuadros perdidos: {} / {}\n",info.width,info.height,info.video_codec,info.audio_codec,info.hwdec_active,info.dropped_frames,info.decoder_drops);
+        for (name,value) in self.mpv.technical_details(){text.push_str(&format!("{name}: {value}\n"));}
+        for err in &self.playback_errors{text.push_str(&format!("Erro: {err}\n"));}
+        text
+    }
     fn update_from_mpv(&mut self, ctx: &Context) {
         for event in self.mpv.poll_events() {
             match event {
@@ -405,26 +556,42 @@ impl App {
                 PlayerEvent::EndFile { eof, error } => {
                     self.gl_state.lock().unwrap().ready = false;
                     self.playing = false;
+                    if eof {
+                        if let Some(path)=self.resume_path.take(){self.history.forget(&path);let _=self.history.save();}
+                    } else {self.persist_resume();self.resume_path=None;}
                     self.position = 0.0;
                     self.current_media = None;
                     self.duration = 0.0;
+                    self.clear_ab();self.clear_shader();
+                    self.preview_result=None;
                     if let Some(err) = error {
+                        if self.playback_errors.len()>=32{self.playback_errors.pop_front();}
+                        self.playback_errors.push_back(err.clone());
                         self.flash_osd(&format!("Falha na reprodução: {err}"));
                     } else if eof {
-                        let (repeat_one, repeat_all) = {
+                        let (repeat_one, repeat_all, action) = {
                             let settings = self.settings.lock().unwrap();
-                            (settings.playback.loop_file, settings.playback.loop_playlist)
+                            (settings.playback.loop_file, settings.playback.loop_playlist, settings.playback.end_action)
                         };
                         if repeat_one && !self.playlist.entries.is_empty() {
                             self.play_playlist_item(self.playlist.current_index);
-                        } else if self.playlist.current_index + 1 < self.playlist.entries.len()
-                            || (repeat_all && !self.playlist.entries.is_empty()) {
-                            self.playlist_next();
-                        }
+                        } else if action==EndAction::Close {ctx.send_viewport_cmd(ViewportCommand::Close);}
+                        else if action==EndAction::Next && (self.playlist.current_index + 1 < self.playlist.entries.len()
+                            || (repeat_all && !self.playlist.entries.is_empty())) {self.playlist_next();}
+
                     }
                 }
                 PlayerEvent::FileLoaded => {
                     self.sync_media_info();
+                    self.resume_path=self.current_media.as_ref().map(|m|m.path.clone()).filter(|p|p.is_file());
+                    if self.settings.lock().unwrap().playback.remember_position {
+                        if let Some(pos)=self.resume_path.as_ref().and_then(|p|self.history.position(p,self.mpv.media_info().duration.unwrap_or(0.0))){
+                            self.mpv.seek_absolute(pos);
+                            tracing::info!("Resume position restored: {pos:.1}");
+                        }
+                    }
+                    self.resume_saved=Instant::now();
+                    self.extras_key=None;
                     for sub in std::mem::take(&mut self.pending_subtitles) { self.add_subtitle(&sub); }
                 }
                 PlayerEvent::TracksChanged => {
@@ -448,6 +615,8 @@ impl App {
         self.muted = info.muted;
         self.speed = info.speed;
 
+        if self.resume_saved.elapsed()>=Duration::from_secs(15) && self.resume_path.is_some(){self.persist_resume();}
+        self.apply_video_extras(ctx);
         if self.playing {
             ctx.request_repaint_after(Duration::from_millis(200));
         } else {
@@ -658,10 +827,10 @@ impl App {
         }
 
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::new("title_bar")));
-        painter.rect_filled(tb, 0.0, Color32::from_rgb(0x0d, 0x0d, 0x0d));
+        painter.rect_filled(tb, 0.0, chrome(ctx, Color32::from_rgb(0x0d, 0x0d, 0x0d)));
         painter.line_segment(
             [tb.left_bottom(), tb.right_bottom()],
-            Stroke::new(1.0_f32, Color32::from_rgb(0x1e, 0x1e, 0x1e)),
+            Stroke::new(1.0_f32, chrome(ctx, Color32::from_rgb(0x1e, 0x1e, 0x1e))),
         );
 
         painter.circle_filled(
@@ -688,7 +857,7 @@ impl App {
             Align2::LEFT_CENTER,
             title,
             FontId::proportional(13.0),
-            Color32::from_rgb(0xe0, 0xe0, 0xe0),
+            chrome(ctx, Color32::from_rgb(0xe0, 0xe0, 0xe0)),
         );
 
         // Menu toggle button + Playlist toggle button
@@ -738,7 +907,7 @@ impl App {
                 let fill = if *is_close {
                     Color32::from_rgb(0xc4, 0x2b, 0x1c)
                 } else {
-                    Color32::from_rgb(0x2a, 0x2a, 0x2a)
+                    chrome(ctx, Color32::from_rgb(0x2a, 0x2a, 0x2a))
                 };
                 painter.rect_filled(*rect, 0.0, fill);
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -748,7 +917,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 *label,
                 FontId::proportional(13.0),
-                Color32::WHITE,
+                chrome(ctx, Color32::WHITE),
             );
             if resp.clicked() && self.modal.is_none() {
                 match idx {
@@ -775,7 +944,7 @@ impl App {
         }
 
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::new("menu_bar")));
-        painter.rect_filled(layout.menu_bar, 0.0, Color32::from_rgb(0x18, 0x18, 0x18));
+        painter.rect_filled(layout.menu_bar, 0.0, chrome(ctx, Color32::from_rgb(0x18, 0x18, 0x18)));
 
         let menus = [
             "Arquivo",
@@ -804,7 +973,7 @@ impl App {
             let resp = interact_rect(ctx, Id::new(("menu_btn", i)), rect, Sense::click());
 
             if resp.hovered() || self.active_menu == Some(i) {
-                painter.rect_filled(rect, 0.0, Color32::from_rgb(0x2a, 0x2a, 0x2a));
+                painter.rect_filled(rect, 0.0, chrome(ctx, Color32::from_rgb(0x2a, 0x2a, 0x2a)));
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
 
@@ -813,7 +982,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 *label,
                 font.clone(),
-                Color32::from_rgb(0xf0, 0xf0, 0xf0),
+                chrome(ctx, Color32::from_rgb(0xf0, 0xf0, 0xf0)),
             );
 
             if resp.clicked() && self.modal.is_none() {
@@ -838,7 +1007,7 @@ impl App {
         }
         *self.settings.lock().unwrap() = settings;
         match self.mpv.set_film_mode(enabled) {
-            Ok(()) => self.flash_osd(if enabled { "Modo Filme ativado" } else { "Modo Filme desativado" }),
+            Ok(()) => {self.extras_key=None; if enabled { self.clear_shader(); let _=self.mpv.apply_config_value("hdr-compute-peak","no"); } self.flash_osd(if enabled { "Modo Filme ativado" } else { "Modo Filme desativado" });},
             Err(err) => {
                 tracing::warn!("Modo Filme: {err}");
                 self.flash_osd("Modo salvo. Reinicie para aplicar todas as opções.");
@@ -858,7 +1027,7 @@ impl App {
             for t in tracks.iter().filter(|t| t.track_type == kind) {
                 count += 1;
                 let title: String = t.title.chars().take(44).collect();
-                let label = format!("#{}  {}  {}  {}", t.id, t.lang, t.codec, title);
+                let label = format!("#{}  {}  {}  {}{}{}", t.id, t.lang, t.codec, title, if t.forced {" [forçada]"}else{""},if t.default_track{" [padrão]"}else{""});
                 if ui.selectable_label(t.selected, label.trim()).clicked() {
                     match kind {
                         "audio" => self.mpv.set_audio_track(t.id),
@@ -931,12 +1100,28 @@ impl App {
                                 close_menu = true;
                             }
                             ui.separator();
+                            let label=if self.ab_b.is_some(){"Desativar repetição A–B"}else if self.ab_a.is_some(){"Marcar ponto B"}else{"Marcar ponto A"};
+                            if ui.button(label).on_hover_text("Repete somente o trecho entre os pontos A e B.").clicked(){self.toggle_ab();close_menu=true;}
+                            ui.menu_button("Capítulos",|ui|{
+                                let chapters=self.mpv.chapters();
+                                if chapters.is_empty(){ui.weak("Nenhum capítulo");}
+                                egui::ScrollArea::vertical().max_height(250.0).show(ui,|ui|{
+                                    for (index,title,time) in chapters {
+                                        if ui.button(format!("{}  {}",format_time(time),title)).clicked(){self.mpv.set_property_i64("chapter",index);close_menu=true;}
+                                    }
+                                });
+                            });
+                            ui.menu_button("Velocidade",|ui|{
+                                for rate in [0.5,0.75,1.0,1.25,1.5,2.0] {if ui.button(format!("{rate}×")).clicked(){self.mpv.set_speed(rate);close_menu=true;}}
+                            });
                             if ui.button("Velocidade 1.0x (Backspace)").clicked() {
                                 self.mpv.set_speed(1.0);
                                 close_menu = true;
                             }
                         }
                         2 => {
+                            let pass=self.settings.lock().unwrap().audio.audio_passthrough;
+                            if ui.selectable_label(pass,"HDMI: passthrough").on_hover_text("Envia áudio codificado quando o dispositivo suporta.").clicked(){self.toggle_passthrough();close_menu=true;}
                             ui.menu_button("Faixas de áudio", |ui| {
                                 close_menu |= self.draw_tracks(ui, "audio");
                             });
@@ -963,6 +1148,13 @@ impl App {
                                 self.toggle_film_mode();
                                 close_menu = true;
                             }
+                            ui.menu_button("Rotação / zoom",|ui|{
+                                if ui.button("Girar 90°").clicked(){self.rotation=(self.rotation+90)%360;self.mpv.set_property_i64("video-rotate",self.rotation as i64);close_menu=true;}
+                                if ui.button("Zoom +").clicked(){self.zoom=(self.zoom+0.1).min(1.0);self.mpv.set_property_double("video-zoom",self.zoom);close_menu=true;}
+                                if ui.button("Zoom −").clicked(){self.zoom=(self.zoom-0.1).max(-1.0);self.mpv.set_property_double("video-zoom",self.zoom);close_menu=true;}
+                                if ui.button("Restaurar proporção").clicked(){self.rotation=0;self.zoom=0.;self.mpv.set_property_i64("video-rotate",0);self.mpv.set_property_double("video-zoom",0.);self.mpv.set_property_double("panscan",0.);close_menu=true;}
+                                if ui.button("Preencher tela (Pan & Scan)").clicked(){self.mpv.set_property_double("panscan",1.);close_menu=true;}
+                            });
                             ui.menu_button("Faixas de vídeo", |ui| {
                                 close_menu |= self.draw_tracks(ui, "video");
                             });
@@ -976,6 +1168,13 @@ impl App {
                                 self.spawn_subtitle_dialog();
                                 close_menu = true;
                             }
+                            ui.hyperlink_to("Buscar legendas na web","https://www.opensubtitles.com/pt-BR");
+                            ui.menu_button("Sincronização",|ui|{
+                                for (label,delta) in [("Adiantar 100 ms",-0.1),("Atrasar 100 ms",0.1)] {
+                                    if ui.button(label).clicked(){let _=self.mpv.command(&["add","sub-delay",&delta.to_string()]);close_menu=true;}
+                                }
+                                if ui.button("Restaurar atraso").clicked(){self.mpv.set_subtitle_delay(0.);close_menu=true;}
+                            });
                             ui.menu_button("Faixas de legenda", |ui| {
                                 close_menu |= self.draw_tracks(ui, "sub");
                             });
@@ -1007,6 +1206,12 @@ impl App {
                                 self.modal = Some(ModalDialog::Preferences);
                                 close_menu = true;
                             }
+                            if ui.button("Cinema e reprodução...").clicked(){
+                                let draft=self.settings.lock().unwrap().clone();self.modal=Some(ModalDialog::CinemaOptions{draft});close_menu=true;
+                            }
+                            if ui.button("Exportar diagnóstico...").clicked(){self.profile_dialog(3);close_menu=true;}
+                            if ui.button("Importar perfil...").clicked(){self.profile_dialog(1);close_menu=true;}
+                            if ui.button("Exportar perfil...").clicked(){self.profile_dialog(2);close_menu=true;}
                             if ui.button("Configurações do MPV...").clicked() {
                                 self.open_mpv_options();
                                 close_menu = true;
@@ -1191,8 +1396,8 @@ impl App {
         };
 
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::new("seekbar")));
-        painter.rect_filled(layout.seekbar, 0.0, Color32::from_rgb(0x0d, 0x0d, 0x0d));
-        painter.rect_filled(strip, 2.0, Color32::from_rgb(0x1f, 0x1f, 0x1f));
+        painter.rect_filled(layout.seekbar, 0.0, chrome(ctx, Color32::from_rgb(0x0d, 0x0d, 0x0d)));
+        painter.rect_filled(strip, 2.0, chrome(ctx, Color32::from_rgb(0x1f, 0x1f, 0x1f)));
 
         let base_active = self.modal.is_none() && self.active_menu.is_none();
         if base_active && dur > 0.0 {
@@ -1260,6 +1465,16 @@ impl App {
             );
         }
 
+        if dur>0.0{
+            for (time,label) in [(self.ab_a,"A"),(self.ab_b,"B")] {
+                if let Some(t)=time {
+                    let x=strip.left()+(t/dur).clamp(0.,1.) as f32*strip.width();
+                    painter.line_segment([Pos2::new(x,strip.top()),Pos2::new(x,strip.bottom())],Stroke::new(2.,Color32::YELLOW));
+                    painter.text(Pos2::new(x,strip.top()-2.),Align2::CENTER_BOTTOM,label,FontId::proportional(10.),Color32::YELLOW);
+                }
+            }
+        }
+        self.draw_thumbnail(ctx,layout);
         if let Some(h) = self.hover_seek {
             if !self.dragging_seek && dur > 0.0 {
                 let hf = (h / dur).clamp(0.0, 1.0) as f32;
@@ -1304,22 +1519,60 @@ impl App {
         }
     }
 
+    fn draw_thumbnail(&mut self,ctx:&Context,layout:&LayoutRects){
+        if let Some(worker)=self.preview_worker.as_ref(){
+            match worker.try_recv(){
+                Ok((key,result))=>{
+                    self.preview_result=Some((key,result.map(|rgba|ctx.load_texture("seek-preview",egui::ColorImage::from_rgba_unmultiplied([crate::thumbnail::WIDTH,crate::thumbnail::HEIGHT],&rgba),egui::TextureOptions::LINEAR))));
+                    self.preview_worker=None;
+                }
+                Err(mpsc::TryRecvError::Disconnected)=>{self.preview_worker=None;}
+                Err(mpsc::TryRecvError::Empty)=>{}
+            }
+        }
+        let enabled=self.settings.lock().unwrap().ui.seek_preview;
+        let Some(media)=self.current_media.as_ref() else {self.preview_candidate=None;return;};
+        let Some(hover)=self.hover_seek else {self.preview_candidate=None;return;};
+        let info=self.mpv.media_info();
+        if !enabled || self.dragging_seek || media.kind!=MediaKind::Video || !media.path.is_file() || (self.playing && (info.width>1920 || info.height>1080)){
+            self.preview_candidate=None;return;
+        }
+        let key=(media.path.clone(),(hover.max(0.)/5.).floor() as u64*5);
+        if self.preview_candidate.as_ref().map(|(k,_)|k)!=Some(&key){
+            self.preview_candidate=Some((key.clone(),Instant::now()));ctx.request_repaint_after(Duration::from_millis(450));
+        }
+        if self.preview_result.as_ref().map(|(k,_)|k)!=Some(&key) && self.preview_worker.is_none()
+            && self.preview_candidate.as_ref().is_some_and(|(_,t)|t.elapsed()>=Duration::from_millis(400)){
+            self.preview_worker=Some(crate::thumbnail::start(key.clone(),ctx.clone()));
+        }
+        if let Some((k,result))=&self.preview_result{
+            if k!=&key{return;}
+            let x=(layout.seek_strip.left()+(hover/self.duration).clamp(0.,1.) as f32*layout.seek_strip.width()-80.).clamp(layout.screen.left(),(layout.screen.right()-160.).max(layout.screen.left()));
+            let r=Rect::from_min_size(Pos2::new(x,layout.seek_strip.top()-119.),Vec2::new(160.,90.));
+            let p=ctx.layer_painter(egui::LayerId::new(Order::Foreground,Id::new("seek-preview")));
+            match result{
+                Ok(tex)=>{p.rect_filled(r.expand(2.),3.,Color32::BLACK);p.image(tex.id(),r,Rect::from_min_max(Pos2::ZERO,Pos2::new(1.,1.)),Color32::WHITE);}
+                Err(_)=>{p.rect_filled(r,3.,Color32::from_black_alpha(225));p.text(r.center(),Align2::CENTER_CENTER,"Prévia indisponível",FontId::proportional(11.),Color32::WHITE);}
+            }
+        }
+    }
+
     fn draw_controls(&mut self, ctx: &Context, layout: &LayoutRects) {
         if layout.controls.height() <= 0.0 {
             return;
         }
         let rect = layout.controls;
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::new("controls")));
-        painter.rect_filled(rect, 0.0, Color32::from_rgb(0x12, 0x12, 0x12));
+        painter.rect_filled(rect, 0.0, chrome(ctx, Color32::from_rgb(0x12, 0x12, 0x12)));
         painter.line_segment(
             [rect.left_top(), rect.right_top()],
-            Stroke::new(1.0_f32, Color32::from_rgb(0x1e, 0x1e, 0x1e)),
+            Stroke::new(1.0_f32, chrome(ctx, Color32::from_rgb(0x1e, 0x1e, 0x1e))),
         );
 
         let cy = rect.center().y;
         let base_active = self.modal.is_none() && self.active_menu.is_none();
 
-        let button_step = ((rect.width() - 270.0) / 8.0).clamp(24.0, 42.0);
+        let button_step = ((rect.width() - 345.0) / 8.0).clamp(24.0, 42.0);
         let buttons = [
             if self.playing { "⏸" } else { "▶" },
             "⏹",
@@ -1338,7 +1591,7 @@ impl App {
             );
             let resp = interact_rect(ctx, Id::new(("ctrl_btn", i)), br, Sense::click());
             if resp.hovered() {
-                painter.rect_filled(br, 4.0, Color32::from_rgb(0x2a, 0x2a, 0x2a));
+                painter.rect_filled(br, 4.0, chrome(ctx, Color32::from_rgb(0x2a, 0x2a, 0x2a)));
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             painter.text(
@@ -1346,7 +1599,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 *icon,
                 FontId::proportional(16.0),
-                Color32::WHITE,
+                chrome(ctx, Color32::WHITE),
             );
 
             if resp.clicked() && base_active {
@@ -1366,10 +1619,10 @@ impl App {
 
         let film = self.settings.lock().unwrap().video.film_mode;
         let film_left = rect.left() + 12.0 + 8.0 * button_step;
-        let film_rect = Rect::from_min_size(Pos2::new(film_left, cy - 12.0), Vec2::new(108.0, 24.0));
+        let film_rect = Rect::from_min_size(Pos2::new(film_left, cy - 12.0), Vec2::new(94.0, 24.0));
         if film_rect.right() <= rect.right() - 160.0 {
             let resp = interact_rect(ctx, Id::new("film_mode"), film_rect, Sense::click());
-            painter.rect_filled(film_rect, 3.0, if film { Color32::from_rgb(0x00, 0x68, 0xb9) } else { Color32::from_rgb(0x2b, 0x2b, 0x2b) });
+            painter.rect_filled(film_rect, 3.0, if film { Color32::from_rgb(0x00, 0x68, 0xb9) } else { chrome(ctx, Color32::from_rgb(0x2b, 0x2b, 0x2b)) });
             painter.text(film_rect.center(), Align2::CENTER_CENTER,
                 if film { "Filme: ligado" } else { "Filme: desligado" },
                 FontId::proportional(11.5), Color32::WHITE);
@@ -1377,6 +1630,15 @@ impl App {
             if resp.on_hover_text("Modo Filme: conversão leve de HDR para SDR, sem filtros de imagem.").clicked() && base_active {
                 self.toggle_film_mode();
             }
+        }
+
+        let hdmi_rect=Rect::from_min_size(Pos2::new(film_rect.right()+5.,cy-12.),Vec2::new(67.,24.));
+        if hdmi_rect.right()<=rect.right()-151. {
+            let enabled=self.settings.lock().unwrap().audio.audio_passthrough;
+            let resp=interact_rect(ctx,Id::new("hdmi_toggle"),hdmi_rect,Sense::click());
+            painter.rect_filled(hdmi_rect,3.,if enabled{Color32::from_rgb(0x00,0x68,0xb9)}else{Color32::from_rgb(0x2b,0x2b,0x2b)});
+            painter.text(hdmi_rect.center(),Align2::CENTER_CENTER,if enabled{"HDMI: on"}else{"HDMI: off"},FontId::proportional(11.),Color32::WHITE);
+            if resp.on_hover_text("Solicitar bitstream HDMI; o dispositivo precisa aceitar o codec.").clicked() && base_active{self.toggle_passthrough();}
         }
 
         // Volume control (right side)
@@ -1427,7 +1689,7 @@ impl App {
         } else if speaker_hover {
             Color32::WHITE
         } else {
-            Color32::from_rgb(0xc0, 0xc0, 0xc0)
+            chrome(ctx, Color32::from_rgb(0xc0, 0xc0, 0xc0))
         };
         painter.text(
             speaker_rect.center(),
@@ -1437,11 +1699,11 @@ impl App {
             icon_color,
         );
 
-        painter.rect_filled(vol_box, 2.0, Color32::from_rgb(0x1a, 0x1a, 0x1a));
+        painter.rect_filled(vol_box, 2.0, chrome(ctx, Color32::from_rgb(0x1a, 0x1a, 0x1a)));
         painter.rect_stroke(
             vol_box,
             2.0,
-            Stroke::new(1.0_f32, Color32::from_rgb(0x44, 0x44, 0x44)),
+            Stroke::new(1.0_f32, chrome(ctx, Color32::from_rgb(0x44, 0x44, 0x44))),
             StrokeKind::Inside,
         );
 
@@ -1464,7 +1726,7 @@ impl App {
             Align2::CENTER_CENTER,
             vol_text,
             FontId::proportional(11.5),
-            Color32::from_rgb(0xf2, 0xf2, 0xf2),
+            chrome(ctx, Color32::from_rgb(0xf2, 0xf2, 0xf2)),
         );
 
         if speaker_click {
@@ -1484,11 +1746,11 @@ impl App {
         }
         let rect = layout.status;
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::new("statusbar")));
-        painter.rect_filled(rect, 0.0, Color32::from_rgb(0x0d, 0x0d, 0x0d));
+        painter.rect_filled(rect, 0.0, chrome(ctx, Color32::from_rgb(0x0d, 0x0d, 0x0d)));
 
         let cy = rect.center().y;
         let font = FontId::proportional(12.0);
-        let col = Color32::from_rgb(0xc0, 0xc0, 0xc0);
+        let col = chrome(ctx, Color32::from_rgb(0xc0, 0xc0, 0xc0));
 
         let state = match self.mpv.state() {
             PlaybackState::Playing => "▶ Reproduzindo",
@@ -1563,7 +1825,7 @@ impl App {
                 ui.set_height(playlist_rect.height());
 
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(0x16, 0x18, 0x1b))
+                    .fill(chrome(ctx, Color32::from_rgb(0x16, 0x18, 0x1b)))
                     .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0x30, 0x36, 0x3e)))
                     .inner_margin(Margin::same(0))
                     .show(ui, |ui| {
@@ -1572,7 +1834,7 @@ impl App {
                             Sense::hover(),
                         );
                         let painter = ui.painter();
-                        painter.rect_filled(head_rect, 0.0, Color32::from_rgb(0x1e, 0x20, 0x24));
+                        painter.rect_filled(head_rect, 0.0, chrome(ctx, Color32::from_rgb(0x1e, 0x20, 0x24)));
                         painter.line_segment(
                             [head_rect.left_bottom(), head_rect.right_bottom()],
                             Stroke::new(1.0_f32, Color32::from_rgb(0x30, 0x36, 0x3e)),
@@ -1582,7 +1844,7 @@ impl App {
                             Align2::LEFT_CENTER,
                             "📋 Lista de Reprodução",
                             FontId::proportional(13.0),
-                            Color32::from_rgb(0xf4, 0xf4, 0xf4),
+                            chrome(ctx, Color32::from_rgb(0xf4, 0xf4, 0xf4)),
                         );
 
                         let add_rect = Rect::from_center_size(
@@ -1611,7 +1873,7 @@ impl App {
                                 ui.painter().rect_filled(
                                     box_r,
                                     4.0,
-                                    Color32::from_rgb(0x3a, 0x3a, 0x3a),
+                                    chrome(ctx, Color32::from_rgb(0x3a, 0x3a, 0x3a)),
                                 );
                             }
                             ui.painter().text(
@@ -1619,7 +1881,7 @@ impl App {
                                 Align2::CENTER_CENTER,
                                 sym,
                                 FontId::proportional(13.0),
-                                Color32::WHITE,
+                                chrome(ctx, Color32::WHITE),
                             );
                         }
                         if r_add.clicked() {
@@ -1632,7 +1894,9 @@ impl App {
                             close_clicked = true;
                         }
 
-                        let list_h = (playlist_rect.height() - 36.0).max(40.0);
+                        ui.add(egui::TextEdit::singleline(&mut self.playlist_query).hint_text("Buscar na lista...").desired_width(ui.available_width()));
+                        let query=self.playlist_query.to_lowercase();
+                        let list_h = (playlist_rect.height() - 66.0).max(40.0);
                         egui::ScrollArea::vertical()
                             .id_salt("playlist_scroll")
                             .max_height(list_h)
@@ -1644,11 +1908,12 @@ impl App {
                                         ui.label(
                                             egui::RichText::new("A lista está vazia")
                                                 .font(FontId::proportional(13.0))
-                                                .color(Color32::from_rgb(0x88, 0x88, 0x88)),
+                                                .color(chrome(ctx, Color32::from_rgb(0x88, 0x88, 0x88))),
                                         );
                                     });
                                 } else {
                                     for (i, entry) in self.playlist.entries.iter().enumerate() {
+                                        if !query.is_empty() && !entry.file_name().unwrap_or(entry.as_os_str()).to_string_lossy().to_lowercase().contains(&query){continue;}
                                         let (row_rect, resp) = ui.allocate_exact_size(
                                             Vec2::new(ui.available_width(), 30.0),
                                             Sense::click(),
@@ -1674,7 +1939,7 @@ impl App {
                                             painter.rect_filled(
                                                 row_rect,
                                                 0.0,
-                                                Color32::from_rgb(0x22, 0x26, 0x2c),
+                                                chrome(ctx, Color32::from_rgb(0x22, 0x26, 0x2c)),
                                             );
                                         }
 
@@ -1685,7 +1950,7 @@ impl App {
                                         let name_color = if selected {
                                             Color32::from_rgb(0xbe, 0xde, 0xf2)
                                         } else {
-                                            Color32::from_rgb(0xe2, 0xe8, 0xee)
+                                            chrome(ctx, Color32::from_rgb(0xe2, 0xe8, 0xee))
                                         };
                                         painter.text(
                                             Pos2::new(row_rect.left() + 12.0, row_rect.center().y),
@@ -2015,6 +2280,75 @@ impl App {
                         });
                     });
             }
+            ModalDialog::CinemaOptions { mut draft }=>{
+                let mut apply=false;
+                let mut clear_history=false;
+                let mut cancel=false;
+                egui::Window::new("Cinema e reprodução").open(&mut open).collapsible(false).default_width(480.)
+                    .max_height((ctx.screen_rect().height()-40.).max(180.)).vscroll(true).anchor(Align2::CENTER_CENTER,Vec2::ZERO).show(ctx,|ui|{
+                    ui.heading("Vídeo");
+                    ui.checkbox(&mut draft.video.film_mode,"Modo Filme leve").on_hover_text("HDR → SDR estático, sem shaders ou análise dinâmica.");
+                    ui.add_enabled_ui(!draft.video.film_mode,|ui|{
+                        ui.checkbox(&mut draft.video.dynamic_hdr,"HDR → SDR dinâmico (mais GPU)").on_hover_text("BT.2390 com análise de pico; desativado no Modo Filme.");
+                        ui.checkbox(&mut draft.video.fsr_enabled,"FSR apenas abaixo de Full HD").on_hover_text("Só quando o vídeo é menor que 1920×1080 e a tela precisa ampliá-lo.");
+                        if ui.button("Selecionar shader FSR.glsl...").clicked(){self.profile_dialog(0);}
+                        ui.label(if draft.video.fsr_path.is_empty(){"Nenhum shader selecionado"}else{"Shader local selecionado"});
+                        ui.hyperlink_to("Obter FSR GLSL (projeto original)","https://gist.github.com/agyild/82219c545228d70c5604f865ce0b0ce5");
+                    });
+                    ui.separator();ui.heading("Áudio e idiomas");
+                    ui.checkbox(&mut draft.audio.audio_passthrough,"Passthrough HDMI").on_hover_text("Solicita AC3/EAC3/DTS/DTS-HD/TrueHD; a TV ou receiver precisa aceitar o formato.");
+                    ui.horizontal(|ui|{ui.label("Dispositivo HDMI");egui::ComboBox::from_id_salt("hdmi_device").selected_text(&draft.audio.audio_passthrough_device).show_ui(ui,|ui|{
+                        ui.selectable_value(&mut draft.audio.audio_passthrough_device,"auto".to_owned(),"Auto");
+                        for (id,label) in self.mpv.audio_devices(){ui.selectable_value(&mut draft.audio.audio_passthrough_device,id,label);}
+                    });});
+                    ui.add_enabled_ui(!draft.audio.audio_passthrough,|ui|{
+                        ui.horizontal(|ui|{ui.label("Canais PCM");egui::ComboBox::from_id_salt("audio_channels_cinema").selected_text(&draft.audio.audio_channels).show_ui(ui,|ui|{for c in ["auto","stereo","5.1","7.1"]{ui.selectable_value(&mut draft.audio.audio_channels,c.to_owned(),c);}});});
+                        ui.checkbox(&mut draft.audio.audio_normalize,"Normalizar volume").on_hover_text("Só para PCM; desativado no bitstream.");
+                    });
+                    ui.checkbox(&mut draft.audio.pitch_correction,"Preservar tom da voz");
+                    ui.label("Áudio: prioridade de idiomas (ISO 639, ex.: por,eng,jpn; vazio = automático)");
+                    ui.text_edit_singleline(&mut draft.audio.audio_language);
+                    ui.label("Legendas: prioridade de idiomas");
+                    ui.text_edit_singleline(&mut draft.subtitle.sub_language);
+                    ui.checkbox(&mut draft.subtitle.forced_fallback,"Priorizar fallback de legenda forçada");
+                    let valid=crate::cinema::language_list_valid(&draft.audio.audio_language)&&crate::cinema::language_list_valid(&draft.subtitle.sub_language);
+                    if !valid{ui.colored_label(Color32::LIGHT_RED,"Use códigos separados por vírgula, sem espaços.");}
+                    ui.small("A prioridade de idiomas é aplicada ao abrir a próxima mídia.");
+                    ui.separator();ui.heading("Reprodução");
+                    ui.checkbox(&mut draft.playback.remember_position,"Retomar vídeos locais").on_hover_text("Grava apenas posição e identificação do arquivo local.");
+                    if ui.button("Limpar histórico de posições").clicked(){clear_history=true;}
+                    ui.label("Ao terminar");
+                    ui.radio_value(&mut draft.playback.end_action,EndAction::Next,"Próximo arquivo");
+                    ui.radio_value(&mut draft.playback.end_action,EndAction::Stop,"Parar");
+                    ui.radio_value(&mut draft.playback.end_action,EndAction::Close,"Fechar player");
+                    ui.checkbox(&mut draft.ui.seek_preview,"Miniaturas na barra de tempo").on_hover_text("Requer FFmpeg CLI local; evita decodificação paralela em 4K enquanto toca.");
+                    ui.separator();ui.heading("Interface");ui.horizontal(|ui|{
+                        ui.selectable_value(&mut draft.ui.theme,"dark".to_owned(),"Escuro");
+                        ui.selectable_value(&mut draft.ui.theme,"light".to_owned(),"Claro");
+                    });
+                    ui.label("Atalhos (sem modificadores)");
+                    for (id,label,key) in [("ab_key","Repetição A–B",&mut draft.ui.ab_key),("film_key","Modo Filme",&mut draft.ui.film_key),("hdmi_key","HDMI",&mut draft.ui.hdmi_key)]{
+                        ui.horizontal(|ui|{ui.label(label);egui::ComboBox::from_id_salt(id).selected_text(key.as_str()).show_ui(ui,|ui|{for choice in ["B","G","H","R","T","Y","F2","F3","F4"]{ui.selectable_value(key,choice.to_owned(),choice);}});});
+                    }
+                    let shortcuts_valid=draft.ui.ab_key!=draft.ui.film_key&&draft.ui.ab_key!=draft.ui.hdmi_key&&draft.ui.film_key!=draft.ui.hdmi_key;
+                    if !shortcuts_valid{ui.colored_label(Color32::LIGHT_RED,"Escolha atalhos distintos.");}
+                    ui.separator();ui.horizontal(|ui|{
+                        if ui.add_enabled(valid&&shortcuts_valid,egui::Button::new("Aplicar e salvar")).clicked(){apply=true;}
+                        if ui.button("Cancelar").clicked(){cancel=true;}
+                    });
+                });
+                if clear_history{self.history.clear();let _=self.history.save();self.resume_path=None;self.flash_osd("Histórico apagado");}
+                if apply{
+                    match draft.save(){
+                        Ok(())=>{self.mpv.apply_settings(&draft);let audio=self.mpv.set_audio_mode(&draft);
+                            ctx.set_theme(if draft.ui.theme=="light"{egui::Theme::Light}else{egui::Theme::Dark});
+                            ctx.set_visuals(if draft.ui.theme=="light"{egui::Visuals::light()}else{egui::Visuals::dark()});
+                            *self.settings.lock().unwrap()=draft;self.extras_key=None;
+                            self.flash_osd(if audio.is_ok(){"Configuração salva"}else{"Configuração salva; reinicie para aplicar áudio"});next_modal=None;},
+                        Err(e)=>{self.flash_osd(&format!("Falha ao salvar: {e}"));next_modal=Some(ModalDialog::CinemaOptions{draft});}
+                    }
+                }else if cancel{next_modal=None;}else{next_modal=Some(ModalDialog::CinemaOptions{draft});}
+            }
             ModalDialog::MpvOptions(mut editor) => {
                 let width = (ctx.screen_rect().width() - 48.0).clamp(300.0, 720.0);
                 let mut close = false;
@@ -2036,10 +2370,12 @@ impl App {
                 };
                 let info = self.mpv.media_info();
                 let hw = self.mpv.get_hwdec_info();
+                if self.diagnostic_updated.elapsed()>=Duration::from_secs(1){self.diagnostics=self.mpv.technical_details();self.diagnostic_updated=Instant::now();}
                 egui::Window::new(title)
                     .open(&mut open)
                     .collapsible(false)
                     .default_width(420.0)
+                    .max_height((ctx.screen_rect().height()-40.).max(180.)).vscroll(true)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .show(ctx, |ui| {
                         ui.label(format!("Arquivo: {}", if info.filename.is_empty() { "-" } else { &info.filename }));
@@ -2051,6 +2387,10 @@ impl App {
                         ui.label(format!("Transferência: {} | Cores: {}", info.transfer, info.primaries));
                         ui.label(format!("Quadros perdidos: reprodução {} | decodificador {}", info.dropped_frames, info.decoder_drops));
                         if let Some(sync) = info.avsync { ui.label(format!("Diferença áudio/vídeo: {:.1} ms", sync * 1000.0)); }
+                        ui.label(format!("Shader: {}",if self.shader_active{"solicitado"}else{"desligado"}));
+                        for (key,value) in &self.diagnostics { ui.label(format!("{key}: {value}")); }
+                        if ui.button("Exportar diagnóstico").clicked(){self.profile_dialog(3);}
+
 
                         if let Some(ref item) = self.current_media {
                             if item.size_bytes > 0 {
@@ -2172,6 +2512,7 @@ impl App {
     }
 
     fn stop(&mut self) {
+        self.persist_resume(); self.resume_path=None; self.clear_ab();self.clear_shader();
         self.mpv.stop();
         self.playing = false;
         self.position = 0.0;
@@ -2203,19 +2544,18 @@ impl App {
     }
 
     fn playlist_next(&mut self) {
-        if let Some(next) = self.playlist.next() {
-            self.mpv.load_file(&next.to_string_lossy());
-        }
+        if self.playlist.next().is_some(){self.play_playlist_item(self.playlist.current_index);}
     }
 
     fn playlist_prev(&mut self) {
-        if let Some(prev) = self.playlist.prev() {
-            self.mpv.load_file(&prev.to_string_lossy());
-        }
+        if self.playlist.prev().is_some(){self.play_playlist_item(self.playlist.current_index);}
     }
 
     fn play_playlist_item(&mut self, index: usize) {
         if let Some(path) = self.playlist.entries.get(index).cloned() {
+            self.persist_resume(); self.resume_path=None; self.clear_ab();self.clear_shader();
+            self.current_media=None;self.position=0.;self.duration=0.;self.rotation=0;self.zoom=0.;
+            let _=self.mpv.apply_config_value("video-rotate","0");let _=self.mpv.apply_config_value("video-zoom","0");let _=self.mpv.apply_config_value("panscan","0");
             self.playlist.set_index(index);
             if !self.mpv.load_file(&path.to_string_lossy()) {
                 self.flash_osd("Não foi possível abrir a mídia");
@@ -2249,6 +2589,12 @@ impl App {
     }
 
     fn handle_key(&mut self, ctx: &Context, key: Key, modifiers: Modifiers) {
+        if !modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.command && !ctx.wants_keyboard_input() && self.modal.is_none() {
+            let keys={let s=self.settings.lock().unwrap();(s.ui.ab_key.clone(),s.ui.film_key.clone(),s.ui.hdmi_key.clone())};
+            let name=format!("{key:?}");
+            if name==keys.0{self.toggle_ab();return;}if name==keys.1{self.toggle_film_mode();return;}if name==keys.2{self.toggle_passthrough();return;}
+        }
+
         let ctrl = modifiers.ctrl;
         let shift = modifiers.shift;
         let alt = modifiers.alt;
@@ -2377,6 +2723,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.persist_resume();
         self.mpv.destroy_render();
         if let Some(gl) = gl {
             if let Ok(mut state) = self.gl_state.lock() {
@@ -2392,6 +2739,8 @@ impl eframe::App for App {
 }
 
 // Register a real egui widget rather than accessing private memory internals.
+fn chrome(ctx:&Context,color:Color32)->Color32{if ctx.style().visuals.dark_mode{color}else{Color32::from_rgb(255-color.r(),255-color.g(),255-color.b())}}
+
 fn interact_rect(ctx: &Context, id: Id, rect: Rect, sense: Sense) -> egui::Response {
     egui::Area::new(id)
         .order(Order::Background)

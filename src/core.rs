@@ -65,6 +65,8 @@ pub struct TrackInfo {
     pub title: String,
     pub selected: bool,
     pub external: bool,
+    pub forced: bool,
+    pub default_track: bool,
     pub width: i32,
     pub height: i32,
     pub channels: String,
@@ -245,6 +247,7 @@ impl MpvPlayer {
         // App-local mpv.conf overrides ordinary settings for supported global options.
         match crate::mpv_config::load_overrides() {
             Ok(options) => for (key, value) in options {
+                if settings.audio.audio_passthrough && matches!(key.as_str(),"audio-channels"|"audio-samplerate") { continue; }
                 match player.try_set_option_str(&key, &value) {
                     Ok(()) => info!("mpv.conf: accepted {key}={value}"),
                     Err(err) => warn!("mpv.conf: {key}={value} not accepted: {err}"),
@@ -700,7 +703,7 @@ impl MpvPlayer {
     fn refresh_tracks(&self) {
         let guard = self.handle.lock().unwrap();
         let h = guard.0;
-        let count = unsafe { Self::get_i64_raw(h, "track-list/count") }.unwrap_or(0);
+        let count = unsafe { Self::get_i64_raw(h, "track-list/count") }.unwrap_or(0).clamp(0, 2048);
         let mut tracks = Vec::new();
         for i in 0..count {
             let id = unsafe { Self::get_i64_raw(h, &format!("track-list/{i}/id")) }.unwrap_or(0);
@@ -734,6 +737,8 @@ impl MpvPlayer {
                 title,
                 selected,
                 external,
+                forced: unsafe { Self::get_flag_raw(h, &format!("track-list/{i}/forced")) }.unwrap_or(false),
+                default_track: unsafe { Self::get_flag_raw(h, &format!("track-list/{i}/default")) }.unwrap_or(false),
                 width,
                 height,
                 channels,
@@ -911,11 +916,11 @@ impl MpvPlayer {
     pub fn load_file(&self, path: &str) -> bool {
         match self.command(&["loadfile", path, "replace"]) {
             Ok(_) => {
-                info!("Loaded file: {}", path);
+                info!("Loaded media");
                 true
             }
             Err(e) => {
-                error!("Failed to load file {}: {}", path, e);
+                error!("Failed to load media: {}", e);
                 false
             }
         }
@@ -1072,11 +1077,59 @@ impl MpvPlayer {
                     // via set_film_mode. Avoid re-initializing filters on EQ edits.
                     continue;
                 }
-                if !overrides.contains_key(key) { self.set_property_str(key, value); }
+                if !overrides.contains_key(key) || (settings.audio.audio_passthrough && matches!(key,"audio-channels"|"audio-samplerate"|"af")) { self.set_property_str(key, value); }
             }
         }
     }
 
+    pub fn property(&self, name: &str) -> Option<String> {
+        let guard = self.handle.lock().unwrap();
+        unsafe { Self::get_string_raw(guard.0, name) }
+    }
+
+    pub fn chapters(&self) -> Vec<(i64, String, f64)> {
+        let guard = self.handle.lock().unwrap();
+        let h = guard.0;
+        let count = unsafe { Self::get_i64_raw(h, "chapter-list/count") }.unwrap_or(0).clamp(0, 1000);
+        (0..count).filter_map(|i| {
+            let time=unsafe { Self::get_double_raw(h, &format!("chapter-list/{i}/time")) }?;
+            let title=unsafe { Self::get_string_raw(h, &format!("chapter-list/{i}/title")) }.unwrap_or_else(||format!("Capítulo {}",i+1));
+            Some((i,title,time))
+        }).collect()
+    }
+    pub fn audio_devices(&self) -> Vec<(String,String)> {
+        let guard=self.handle.lock().unwrap(); let h=guard.0;
+        let n=unsafe{Self::get_i64_raw(h,"audio-device-list/count")}.unwrap_or(0).clamp(0,128);
+        (0..n).filter_map(|i| {
+            let name=unsafe{Self::get_string_raw(h,&format!("audio-device-list/{i}/name"))}?;
+            let desc=unsafe{Self::get_string_raw(h,&format!("audio-device-list/{i}/description"))}.unwrap_or_else(||name.clone());
+            Some((name,desc))
+        }).collect()
+    }
+    pub fn technical_details(&self) -> Vec<(&'static str,String)> {
+        let fields=[
+            ("Contêiner","file-format"),("Bitrate vídeo","video-bitrate"),("Bitrate áudio","audio-bitrate"),
+            ("FPS do contêiner","container-fps"),("Formato dos pixels","video-params/pixelformat"),
+            ("Formato GPU","video-params/hw-pixelformat"),("Matriz de cor","video-params/colormatrix"),
+            ("Faixa de cor","video-params/colorlevels"),("Aspecto","video-params/aspect"),
+            ("Formato de áudio de saída","audio-out-params/format"),("Canais de saída","audio-out-params/channel-count"),
+            ("Taxa de áudio (Hz)","audio-out-params/samplerate"),("Saída de áudio","current-ao"),
+            ("Versão MPV","mpv-version"),("Versão FFmpeg","ffmpeg-version"),("Perfil de cor","video-params/primaries")
+        ];
+        let guard=self.handle.lock().unwrap(); let h=guard.0;
+        fields.into_iter().filter_map(|(label,key)|unsafe{Self::get_string_raw(h,key)}.map(|v|(label,v))).collect()
+    }
+    pub fn set_audio_mode(&self, settings: &Settings) -> Result<(), String> {
+        let args=settings.mpv_args();
+        let value=|key:&str| args.iter().find_map(|a|a.strip_prefix("--").and_then(|s|s.split_once('=')).filter(|(k,_)|*k==key).map(|(_,v)|v));
+        // Clear PCM processing before enabling encoded audio and undo encoded audio before re-enabling PCM.
+        if settings.audio.audio_passthrough { self.apply_config_value("af","")?; }
+        else { self.apply_config_value("audio-spdif","")?; }
+        for key in ["audio-device","audio-channels","audio-samplerate","audio-spdif","af"] {
+            if let Some(v)=value(key) { self.apply_config_value(key,v).map_err(|e|format!("{key}: {e}"))?; }
+        }
+        Ok(())
+    }
     pub fn set_film_mode(&self, enabled: bool) -> Result<(), String> {
         let errors: Vec<_> = crate::video_policy::color_options(enabled)
             .filter_map(|(key, value)| self.apply_config_value(key, value)

@@ -346,3 +346,9 @@ MIT OR Apache-2.0 License - see [LICENSE](LICENSE) for details.
 - O teste automatizado de orientação usa uma imagem assimétrica SDR real e
   amostra pixels da janela. O teste HDR usa uma fonte sintética 4K HEVC Main10,
   com OpenGL por software, não um benchmark de GPU ou de filmes de alto bitrate.
+
+## Atualização Cinema em Casa
+
+Menu **Ferramentas → Cinema e reprodução**: prioridades de idiomas, HDMI, ações ao fim,
+retomada local, miniaturas opcionais, tema e atalhos. O modo mais leve é o padrão.
+Veja [arquitetura, recursos e roadmap](docs/MAJOR_UPDATE.md).

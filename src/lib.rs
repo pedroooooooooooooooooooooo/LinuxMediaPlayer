@@ -9,3 +9,8 @@ pub mod subtitle;
 pub mod ui;
 pub mod util;
 pub mod video_policy;
+
+pub mod cinema;
+pub mod session;
+pub mod profile;
+pub mod thumbnail;

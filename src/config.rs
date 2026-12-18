@@ -99,12 +99,14 @@ impl Settings {
 
         // Audio
         args.push(format!("--ao={}", if self.audio.ao == "auto" { "" } else { &self.audio.ao }));
-        args.push(format!("--audio-device={}", self.audio.audio_device));
+        args.push(format!("--audio-device={}", if self.audio.audio_passthrough && self.audio.audio_passthrough_device != "auto" { &self.audio.audio_passthrough_device } else { &self.audio.audio_device }));
+        if crate::cinema::language_list_valid(&self.audio.audio_language) { args.push(format!("--alang={}", self.audio.audio_language)); }
+        args.push(format!("--audio-pitch-correction={}", if self.audio.pitch_correction { "yes" } else { "no" }));
         args.push(format!("--audio-exclusive={}", if self.audio.audio_exclusive { "yes" } else { "no" }));
         args.push(format!("--audio-buffer={}", self.audio.audio_buffer));
-        args.push(format!("--audio-channels={}", self.audio.audio_channels));
-        args.push(format!("--audio-samplerate={}", self.audio.audio_samplerate));
-        if self.audio.audio_format != "auto" {
+        args.push(format!("--audio-channels={}", if self.audio.audio_passthrough { "auto" } else { &self.audio.audio_channels }));
+        args.push(format!("--audio-samplerate={}", if self.audio.audio_passthrough { 0 } else { self.audio.audio_samplerate }));
+        if self.audio.audio_format != "auto" && !self.audio.audio_passthrough {
             args.push(format!("--audio-format={}", self.audio.audio_format));
         }
 
@@ -115,7 +117,7 @@ impl Settings {
             if self.audio.passthrough_eac3 { spdif.push("eac3"); }
             if self.audio.passthrough_dts { spdif.push("dts"); }
             if self.audio.passthrough_dts_hd { spdif.push("dts-hd"); }
-            if self.audio.passthrough_truehd { spdif.push("truehd"); }
+            if self.audio.passthrough_truehd || self.audio.passthrough_atmos { spdif.push("truehd"); }
             args.push(format!("--audio-spdif={}", spdif.join(",")));
         } else {
             args.push("--audio-spdif=".to_string());
@@ -123,7 +125,7 @@ impl Settings {
 
         // One independent FFmpeg equalizer filter per frequency. Combine all
         // filters in a single option so a custom chain cannot overwrite the EQ.
-        let mut filters = self.audio.audio_filters.clone();
+        let mut filters = if self.audio.audio_passthrough { Vec::new() } else { self.audio.audio_filters.clone() };
         if self.audio.equalizer_enabled && !self.audio.audio_passthrough {
             let frequencies = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
             let bands = frequencies.iter().zip(self.audio.equalizer_bands.iter())
@@ -142,14 +144,15 @@ impl Settings {
         if self.audio.audio_gain != 0.0 && !self.audio.audio_passthrough {
             filters.push(format!("lavfi=[volume={}dB]", self.audio.audio_gain));
         }
-        if !self.audio.audio_filter_chain.is_empty() {
+        if !self.audio.audio_passthrough && !self.audio.audio_filter_chain.is_empty() {
             filters.push(self.audio.audio_filter_chain.clone());
         }
         args.push(format!("--af={}", filters.join(",")));
 
         // Subtitles
         args.push(format!("--sub-auto={}", self.subtitle.sub_auto));
-        args.push(format!("--slang={}", self.subtitle.sub_language));
+        if crate::cinema::language_list_valid(&self.subtitle.sub_language) { args.push(format!("--slang={}", self.subtitle.sub_language)); }
+        args.push(format!("--subs-fallback-forced={}", if self.subtitle.forced_fallback { "yes" } else { "no" }));
         args.push(format!("--sub-codepage={}", self.subtitle.sub_codepage));
         args.push(format!("--sub-font={}", self.subtitle.sub_font));
         args.push(format!("--sub-font-size={}", self.subtitle.sub_font_size));
@@ -214,6 +217,9 @@ impl Settings {
 pub struct VideoSettings {
     /// Lightweight fixed HDR-to-SDR conversion (user can disable this mode).
     pub film_mode: bool,
+    pub fsr_enabled: bool,
+    pub fsr_path: String,
+    pub dynamic_hdr: bool,
     // Hardware acceleration
     pub hwdec: String,           // auto, vaapi, vdpau, cuda, nvdec, none
     pub vo: String,              // gpu-next, gpu, vulkan, wayland, x11
@@ -258,6 +264,9 @@ impl Default for VideoSettings {
     fn default() -> Self {
         Self {
             film_mode: true,
+            fsr_enabled: false,
+            fsr_path: String::new(),
+            dynamic_hdr: false,
             hwdec: "auto".to_string(),
             vo: "gpu-next".to_string(),
             gpu_api: "auto".to_string(),
@@ -301,6 +310,8 @@ pub struct AudioSettings {
 
     // Passthrough (critical for AC3/DTS/TrueHD/Atmos)
     pub audio_passthrough: bool,
+    pub audio_language: String,
+    pub pitch_correction: bool,
     pub audio_passthrough_device: String,
     pub passthrough_ac3: bool,
     pub passthrough_dts: bool,
@@ -335,6 +346,8 @@ impl Default for AudioSettings {
             audio_buffer: 0.2,
             audio_latency_hint: "playback".to_string(),
             audio_passthrough: false,
+            audio_language: String::new(),
+            pitch_correction: true,
             audio_passthrough_device: "auto".to_string(),
             passthrough_ac3: true,
             passthrough_dts: true,
@@ -361,6 +374,7 @@ impl Default for AudioSettings {
 pub struct SubtitleSettings {
     pub sub_auto: String,            // no, exact, fuzzy, all
     pub sub_file_paths: Vec<String>,
+    pub forced_fallback: bool,
     pub sub_language: String,        // por,eng,spa
     pub sub_codepage: String,        // auto
     pub sub_force_encoding: bool,
@@ -399,6 +413,7 @@ impl Default for SubtitleSettings {
         Self {
             sub_auto: "fuzzy".to_string(),
             sub_file_paths: Vec::new(),
+            forced_fallback: true,
             sub_language: "por,eng,spa".to_string(),
             sub_codepage: "auto".to_string(),
             sub_force_encoding: false,
@@ -430,11 +445,14 @@ impl Default for SubtitleSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum EndAction { #[default] Next, Stop, Close }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybackSettings {
     pub start_fullscreen: bool,
     pub remember_position: bool,
+    pub end_action: EndAction,
     pub remember_volume: bool,
     pub remember_window_size: bool,
     pub remember_window_position: bool,
@@ -458,6 +476,7 @@ impl Default for PlaybackSettings {
         Self {
             start_fullscreen: false,
             remember_position: true,
+            end_action: EndAction::Next,
             remember_volume: true,
             remember_window_size: true,
             remember_window_position: true,
@@ -483,6 +502,10 @@ impl Default for PlaybackSettings {
 pub struct UiSettings {
     pub theme: String,             // dark, light, system
     pub show_menubar: bool,
+    pub seek_preview: bool,
+    pub ab_key: String,
+    pub film_key: String,
+    pub hdmi_key: String,
     pub show_toolbar: bool,
     pub show_statusbar: bool,
     pub show_osc: bool,
@@ -502,6 +525,10 @@ impl Default for UiSettings {
         Self {
             theme: "dark".to_string(),
             show_menubar: true,
+            seek_preview: false,
+            ab_key: "B".to_string(),
+            film_key: "G".to_string(),
+            hdmi_key: "H".to_string(),
             show_toolbar: true,
             show_statusbar: true,
             show_osc: true,
@@ -584,5 +611,41 @@ mod tests {
         assert!(af.contains("aresample=48000,"));
         s.audio.equalizer_enabled = false;
         assert!(s.mpv_args().contains(&"--af=".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod cinema_tests {
+    use super::*;
+    #[test]
+    fn passthrough_disables_pcm_processing_and_uses_requested_device() {
+        let mut s=Settings::default();
+        s.audio.audio_passthrough=true;
+        s.audio.audio_passthrough_device="alsa/hdmi:test".into();
+        s.audio.audio_channels="stereo".into();
+        s.audio.audio_normalize=true;
+        s.audio.audio_gain=3.;
+        s.audio.equalizer_enabled=true;
+        s.audio.audio_filters.push("lavfi=[volume=5dB]".into());
+        s.audio.audio_filter_chain="lavfi=[volume=1dB]".into();
+        let args=s.mpv_args();
+        assert!(args.contains(&"--af=".to_owned()));
+        assert!(args.contains(&"--audio-channels=auto".to_owned()));
+        assert!(args.contains(&"--audio-device=alsa/hdmi:test".to_owned()));
+        assert!(args.iter().any(|v|v.starts_with("--audio-spdif=")&&v.contains("truehd")&&v.contains("dts-hd")));
+        s.audio.audio_passthrough=false;
+        let args=s.mpv_args();
+        assert!(args.contains(&"--audio-channels=stereo".to_owned()));
+        assert!(args.iter().any(|v|v.starts_with("--af=")&&v.contains("dynaudnorm")));
+    }
+    #[test]
+    fn language_priority_passed_to_native_demuxer() {
+        let mut s=Settings::default();
+        s.audio.audio_language="jpn,por,eng".into();
+        s.subtitle.sub_language="por,eng".into();
+        let args=s.mpv_args();
+        assert!(args.contains(&"--alang=jpn,por,eng".to_owned()));
+        assert!(args.contains(&"--slang=por,eng".to_owned()));
+        assert!(args.contains(&"--subs-fallback-forced=yes".to_owned()));
     }
 }
