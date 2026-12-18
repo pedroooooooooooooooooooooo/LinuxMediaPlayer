@@ -15,8 +15,8 @@
       <li>HDR Support: Tone mapping (Hable, BT.2390, Reinhard, Mobius), peak detection, gamut mapping</li>
       <li>Audio Passthrough: AC3, DTS, DTS-HD, TrueHD, Atmos, E-AC3 bitstream to receiver</li>
       <li>Advanced Subtitles: libass rendering, ASS/SSA, custom styling, RTL support</li>
-      <li>High-Quality Scaling: EWA LanczosSharp, Spline36, Lanczos, Mitchell</li>
-      <li>Frame Interpolation: Smooth motion (requires powerful GPU)</li>
+      <li>Lightweight Film Mode, optional local FSR shader for sub-Full HD content and optional dynamic HDR mapping</li>
+      <li>Playback resume, A-B repeat, chapters, audio and subtitle language preferences</li>
       <li>10-Band Equalizer: Custom adjustable frequency bands</li>
       <li>Black Background: Clean, distraction-free viewing</li>
       <li>Keyboard-Driven: Extensive shortcuts (Space, arrows, [], {}, F, #, V, ., ,)</li>
@@ -42,6 +42,17 @@
   <url type="donation">https://github.com/sponsors/pedroooooooooooooooooooooo</url>
 
   <releases>
+    <release version="1.1.0" date="2026-12-18">
+      <description>
+        <p>Cinema em Casa update</p>
+        <ul>
+          <li>Correct video orientation and lightweight HDR-to-SDR Film Mode</li>
+          <li>Hardware decoding preferences, HDMI passthrough shortcut and playback diagnostics</li>
+          <li>Resume, A-B repeat, chapter navigation, language priorities, portable profiles and optional previews</li>
+          <li>Optional local FSR below Full HD; disabled for Film Mode and Full HD or higher</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-16">
       <description>
         <p>Initial release</p>
