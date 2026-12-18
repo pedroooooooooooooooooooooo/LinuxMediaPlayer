@@ -54,10 +54,10 @@ grep -q 'Video policy: target-trc=bt.1886' "$WORK/orientation.log"
 grep -q 'Video policy: tone-mapping=mobius' "$WORK/orientation.log"
 # A small fixed-color clip exercises 3840x2160, HEVC Main10 and PQ signaling.
 # It does not simulate the bitrate or complexity of a commercial 4K movie.
-ffmpeg -v error -f lavfi -i 'color=c=gray:s=3840x2160:r=24' -t 1.5 \
+ffmpeg -v error -f lavfi -i 'color=c=gray:s=3840x2160:r=24,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc' -t 1.5 \
     -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le \
     -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc \
-    -x265-params 'pools=1:frame-threads=2:log-level=error' -y "$WORK/hdr.mkv"
+    -x265-params 'pools=none:frame-threads=2:log-level=error:colorprim=9:transfer=16:colormatrix=9' -y "$WORK/hdr.mkv"
 ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,width,height,pix_fmt,color_transfer,color_primaries -of default=nw=1 "$WORK/hdr.mkv" | tee "$WORK/source.txt"
 grep -q 'codec_name=hevc' "$WORK/source.txt"
 grep -q 'width=3840' "$WORK/source.txt"
