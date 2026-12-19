@@ -1647,7 +1647,14 @@ impl App {
         let font = FontId::proportional(12.0);
         let col = chrome(ctx, Color32::from_rgb(0xc0, 0xc0, 0xc0));
 
+        let cache_label;
+        let info = self.mpv.media_info();
         let state = match self.mpv.state() {
+            PlaybackState::Playing | PlaybackState::Buffering if info.waiting_for_cache => {
+                cache_label = info.cache_percent.map(|p| format!("Carregando {p}%"))
+                    .unwrap_or_else(|| "Carregando".to_owned());
+                cache_label.as_str()
+            }
             PlaybackState::Playing => "▶ Reproduzindo",
             PlaybackState::Paused => "Pausado",
             PlaybackState::Buffering => "Carregando",
@@ -1667,7 +1674,6 @@ impl App {
         let max_x = rect.right() - 24.0 - time_width;
         let mut x = rect.left() + painter.layout_no_wrap(state.to_string(), font.clone(), col).size().x + 28.0;
         if self.current_media.is_some() {
-            let info = self.mpv.media_info();
             let mut badges = Vec::new();
             if info.width > 0 {
                 let active = !matches!(info.hwdec_active.as_str(), "" | "no" | "false" | "none");

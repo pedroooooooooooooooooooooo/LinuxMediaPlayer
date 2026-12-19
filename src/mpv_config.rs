@@ -66,6 +66,8 @@ static OPTIONS: &[OptionSpec] = &[
     choices!("Legendas","sub-delay","Atraso da legenda (segundos)","Sincroniza o texto com a fala.",["-2","-1","-0.5","0","0.5","1","2"]),
     choices!("Rede e cache","cache","Cache de reprodução","Útil em redes instáveis; automático decide conforme a origem.",["auto","yes","no"]),
     toggle!("Rede e cache","cache-pause","Pausar para carregar","Aguarda dados quando o cache fica insuficiente."),
+    choices!("Rede e cache","cache-pause-wait","Espera para retomar (s)","Quanto vídeo carregar antes de retomar após uma interrupção. Aumente se a rede oscilar.",["1","2","3","5","10"]),
+    choices!("Rede e cache","network-timeout","Tempo limite de rede (s)","Limite para operações de rede compatíveis. Valores baixos podem interromper conexões lentas.",["10","20","30","60","120"]),
     toggle!("Rede e cache","cache-on-disk","Cache no disco","Armazena dados temporários no disco em vez de apenas na memória."),
     choices!("Rede e cache","cache-secs","Cache (segundos)","Limite de tempo desejado; também depende do limite de bytes.",["5","15","30","60","120","300"]),
     choices!("Rede e cache","demuxer-max-bytes","Limite de cache adiante","Valores maiores podem consumir mais memória.",["32MiB","64MiB","128MiB","256MiB","512MiB"]),
