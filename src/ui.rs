@@ -165,6 +165,7 @@ struct LayoutRects {
 enum ModalDialog {
     OpenUrl { input: String },
     Preferences,
+    Assistant,
     Decoder { draft: Option<String>, status: Option<(String, bool)> },
     MpvOptions(crate::mpv_config::Editor),
     MediaInfo,
@@ -204,6 +205,8 @@ pub struct App {
     playlist_query: String,
     ab_a: Option<f64>,
     ab_b: Option<f64>,
+    monitor: crate::adaptive::Monitor,
+    hardware: Option<crate::adaptive::Hardware>,
     extras_key: Option<(i32,i32,bool,bool,bool,bool,String)>,
     shader_active: bool,
     rotation: i32,
@@ -276,6 +279,8 @@ impl App {
             resume_saved: Instant::now(),
             playlist_query: String::new(),
             ab_a: None, ab_b: None,
+            monitor: Default::default(),
+            hardware: None,
             extras_key: None, shader_active: false, rotation: 0, zoom: 0.0,
             preview_candidate: None, preview_worker: None, preview_result: None,
             diagnostics: Vec::new(), diagnostic_updated: Instant::now()-Duration::from_secs(2),
@@ -485,18 +490,19 @@ impl App {
         let info=self.mpv.media_info();
         let settings=self.settings.lock().unwrap().clone();
         let area=self.layout(ctx.screen_rect()).video.size()*ctx.pixels_per_point();
-        let allowed=crate::cinema::allow_shader(settings.video.film_mode,settings.video.fsr_enabled,info.width,info.height,area.x,area.y)
+        let allowed=!self.monitor.reduced && crate::cinema::allow_shader(settings.video.film_mode,settings.video.fsr_enabled,info.width,info.height,area.x,area.y)
             && self.current_media.is_some();
         let key=(info.width,info.height,allowed,settings.video.film_mode,settings.video.dynamic_hdr,crate::video_policy::is_hdr(&info.transfer),settings.video.fsr_path.clone());
         if self.extras_key.as_ref()==Some(&key){return;}
         self.extras_key=Some(key);
-        let dynamic=!settings.video.film_mode && settings.video.dynamic_hdr && crate::video_policy::is_hdr(&info.transfer);
+        let dynamic=!self.monitor.reduced && !settings.video.film_mode && settings.video.dynamic_hdr && crate::video_policy::is_hdr(&info.transfer);
         if dynamic {
             for (k,v) in [("target-prim","bt.709"),("target-trc","bt.1886"),("tone-mapping","bt.2390"),("hdr-compute-peak","yes")] {
                 if let Err(e)=self.mpv.apply_config_value(k,v){tracing::warn!("HDR {k}: {e}");}
             }
         }else{
-            let _=self.mpv.set_film_mode(settings.video.film_mode);
+            let static_hdr=self.monitor.reduced && settings.video.dynamic_hdr && crate::video_policy::is_hdr(&info.transfer);
+            let _=self.mpv.set_film_mode(settings.video.film_mode || static_hdr);
             let _=self.mpv.apply_config_value("hdr-compute-peak","no");
         }
         let wanted=if allowed{crate::cinema::shader_for(&settings,info.width,info.height,area.x,area.y)}else{None};
@@ -579,6 +585,7 @@ impl App {
                     }
                 }
                 PlayerEvent::FileLoaded => {
+                    self.monitor=Default::default();
                     self.sync_media_info();
                     self.resume_path=self.current_media.as_ref().map(|m|m.path.clone()).filter(|p|p.is_file());
                     if self.settings.lock().unwrap().playback.remember_position {
@@ -600,7 +607,7 @@ impl App {
                 PlayerEvent::Unpause => {
                     self.playing = true;
                 }
-                PlayerEvent::Seek | PlayerEvent::Shutdown => {}
+                PlayerEvent::Seek => self.monitor.interrupt(), PlayerEvent::Shutdown => {}
             }
         }
 
@@ -613,6 +620,16 @@ impl App {
         self.speed = info.speed;
 
         if self.resume_saved.elapsed()>=Duration::from_secs(15) && self.resume_path.is_some(){self.persist_resume();}
+        let enabled=self.settings.lock().unwrap().video.adaptive;
+        if enabled && self.current_media.is_some() {
+            let limited=self.hardware.get_or_insert_with(crate::adaptive::Hardware::scan).limited();
+            let prior=self.monitor.reduced;
+            self.monitor.observe(&info,self.playing,limited);
+            if !prior && self.monitor.reduced {
+                self.extras_key=None;
+                self.flash_osd("Assistente: perfil leve para este vídeo");
+            }
+        } else if self.monitor.reduced || self.monitor.samples>0 {self.monitor=Default::default();self.extras_key=None;}
         self.apply_video_extras(ctx);
         if self.playing {
             ctx.request_repaint_after(Duration::from_millis(200));
@@ -1540,7 +1557,7 @@ impl App {
                 Err(mpsc::TryRecvError::Empty)=>{}
             }
         }
-        let enabled=self.settings.lock().unwrap().ui.seek_preview;
+        let enabled=!self.monitor.reduced && self.settings.lock().unwrap().ui.seek_preview;
         let Some(media)=self.current_media.as_ref() else {self.preview_candidate=None;return;};
         let Some(hover)=self.hover_seek else {self.preview_candidate=None;return;};
         let info=self.mpv.media_info();
@@ -2181,13 +2198,44 @@ impl App {
                     next_modal = Some(ModalDialog::Decoder { draft: Some(requested), status });
                 }
             }
+            ModalDialog::Assistant => {
+                let info=self.mpv.media_info();
+                let hw=self.hardware.get_or_insert_with(crate::adaptive::Hardware::scan).clone();
+                let mut settings=self.settings.lock().unwrap().clone();
+                egui::Window::new("Assistente de reprodução").open(&mut open).collapsible(false)
+                    .default_width(465.).max_height((ctx.screen_rect().height()-70.).max(180.)).vscroll(true)
+                    .anchor(Align2::CENTER_CENTER,Vec2::ZERO).show(ctx,|ui|{
+                    ui.strong(format!("GPU: {}   |   CPU: {} threads   |   RAM: {} MiB",hw.gpu,hw.threads,hw.ram));
+                    ui.label(format!("Decodificação: {}",crate::core::decoder_status(&info.hwdec_active)));
+                    if ui.button("Analisar novamente").on_hover_text("Ler os dispositivos locais e reiniciar a medição.").clicked(){
+                        self.hardware=Some(crate::adaptive::Hardware::scan()); self.monitor=Default::default();self.extras_key=None;
+                    }
+                    ui.separator();
+                    if ui.checkbox(&mut settings.video.adaptive,"Otimizar automaticamente").on_hover_text("Após duas janelas de 4 segundos com perdas, suspende FSR e miniaturas e usa HDR estático se necessário.").changed(){
+                        match settings.save(){
+                            Ok(())=>{*self.settings.lock().unwrap()=settings.clone();self.monitor=Default::default();self.extras_key=None;},
+                            Err(e)=>self.flash_osd(&format!("Erro ao salvar: {e}")),
+                        }
+                    }
+                    ui.label(if hw.limited() {"Perfil recomendado: econômico"}else{"Perfil recomendado: equilibrado"});
+                    ui.label(if !settings.video.adaptive {String::from("Desativado. Mantém os ajustes manuais.")}
+                        else if info.waiting_for_cache {"Aguardando dados da rede.".into()}
+                        else if self.monitor.reduced {"Perfil leve ativo até trocar de vídeo ou desativar.".into()}
+                        else if info.width<=0 || self.monitor.samples==0 {"Reproduza um vídeo para medir as perdas.".into()}
+                        else {format!("Última amostra: {} quadros perdidos (maior contador).",self.monitor.losses)});
+                    ui.label("Em caso de perdas persistentes, suspende FSR e miniaturas e troca HDR dinâmico por estático. Preserva áudio, resolução e preferências.");
+                    if ui.button("Escolher CPU ou GPU").on_hover_text("Use Automático para tentar aceleração. A escolha manual é preservada.").clicked(){next_modal=Some(ModalDialog::Decoder{draft:None,status:None});}
+                    if ui.button("Fechar").clicked(){next_modal=None;}
+                });
+            }
             ModalDialog::Preferences => {
                 egui::Window::new("Preferências")
                     .open(&mut open)
                     .collapsible(false)
-                    .default_width(440.0)
+                    .default_width(440.0).max_height((ctx.screen_rect().height()-70.).max(180.)).vscroll(true)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .show(ctx, |ui| {
+                        if ui.button("Assistente de reprodução").on_hover_text("Analisar o hardware e ajustar efeitos durante o vídeo.").clicked(){next_modal=Some(ModalDialog::Assistant);}
                         if ui.button("Configurações do MPV (avançadas)...").on_hover_text("Abrir o editor visual das opções do MPV.").clicked() {
                             match crate::mpv_config::Editor::open(&self.mpv) {
                                 Ok(editor) => next_modal = Some(ModalDialog::MpvOptions(editor)),
@@ -2629,6 +2677,7 @@ impl App {
             (Key::I, true, false, false) => self.modal = Some(ModalDialog::MediaInfo),
             (Key::J, true, false, false) => self.modal = Some(ModalDialog::CodecInfo),
             (Key::P, true, false, false) => self.modal = Some(ModalDialog::Statistics),
+            (Key::F8, false, false, false) => {tracing::debug!("Playback assistant opened");self.modal=Some(ModalDialog::Assistant);},
             (Key::Comma, true, false, false) => self.modal = Some(ModalDialog::Preferences),
             (Key::L, true, false, false) => self.show_playlist = !self.show_playlist,
             (Key::O, true, false, false) => self.spawn_file_dialog(),

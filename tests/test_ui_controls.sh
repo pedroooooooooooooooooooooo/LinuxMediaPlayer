@@ -50,5 +50,12 @@ PY
   grep -q "Toolbar action: decoder" "$WORK/app.log" || { cat "$WORK/app.log"; exit 1; }
   sleep 0.5
   capture decoder
+  xdotool windowfocus "$WIN"
+  xdotool key Escape
+  sleep 0.4
+  xdotool key F8
+  sleep 0.7
+  grep -q "Playback assistant opened" "$WORK/app.log"
+  capture assistant
 '
 echo "Compact toolbar, tooltip and CPU/GPU control passed."

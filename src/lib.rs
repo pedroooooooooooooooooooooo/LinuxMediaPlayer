@@ -14,3 +14,5 @@ pub mod cinema;
 pub mod session;
 pub mod profile;
 pub mod thumbnail;
+
+mod adaptive;
