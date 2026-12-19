@@ -1,15 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#141820"/>
-      <stop offset="100%" stop-color="#0b0d12"/>
-    </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0094ff"/>
-      <stop offset="100%" stop-color="#0060c0"/>
-    </linearGradient>
-  </defs>
-  <rect x="12" y="12" width="232" height="232" rx="48" fill="url(#bg)" stroke="#2a3240" stroke-width="4"/>
-  <circle cx="128" cy="128" r="76" fill="url(#accent)"/>
-  <polygon points="104,88 104,168 172,128" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <title>K Player</title>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#1951ad"/>
+  <path fill="white" d="M14 14h8v14l13-14h11L29 32l17 18H35L22 36v14h-8z"/>
+  <path fill="#72f4ed" d="M39 24l14 8-14 8z"/>
 </svg>

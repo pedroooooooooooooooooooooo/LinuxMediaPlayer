@@ -18,15 +18,18 @@ Actions=OpenFile;OpenFolder;OpenURL;
 
 [Desktop Action OpenFile]
 Name=Open File
+Name[pt_BR]=Abrir arquivo
 Exec=linux-media-player --open-file
 Icon=document-open
 
 [Desktop Action OpenFolder]
 Name=Open Folder
+Name[pt_BR]=Abrir pasta
 Exec=linux-media-player --open-folder
 Icon=folder-open
 
 [Desktop Action OpenURL]
 Name=Open URL
+Name[pt_BR]=Abrir URL
 Exec=linux-media-player --open-url
 Icon=network-server

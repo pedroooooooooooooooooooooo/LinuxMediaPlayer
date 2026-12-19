@@ -124,6 +124,7 @@ fn main() -> eframe::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("K Player")
+            .with_icon(window_icon())
             .with_inner_size([args.width as f32, args.height as f32])
             .with_min_inner_size([640.0, 360.0])
             .with_decorations(false)
@@ -229,4 +230,32 @@ fn apply_dark_theme(ctx: &egui::Context) {
     style.interaction.tooltip_delay = 0.35;
     style.spacing.tooltip_width = 300.0;
     ctx.set_style(style);
+}
+
+// Same 64-unit artwork as the desktop SVG, rasterized once at startup.
+fn window_icon() -> egui::IconData {
+    let mut rgba=Vec::with_capacity(64*64*4);
+    for y in 0..64 {
+        for x in 0..64 {
+            let dx=(x as f32-31.5).abs();
+            let dy=(y as f32-31.5).abs();
+            let px=x as f32+0.5;
+            let color=if (dx-15.).max(0.).powi(2)+(dy-15.).max(0.).powi(2)>225. {
+                [0,0,0,0]
+            } else if dy<18. && px>=14. && (px<22. || (px>=22.+(dy-4.)*13./14. && px<=29.+dy*17./18.)) {
+                [255,255,255,255]
+            } else if px>=39. && px<53.-dy*1.75 {
+                [114,244,237,255]
+            } else {[25,81,173,255]};
+            rgba.extend_from_slice(&color);
+        }
+    }
+    egui::IconData {rgba,width:64,height:64}
+}
+#[test]
+fn icon_has_transparent_corners_and_solid_center() {
+    let i=window_icon();
+    assert_eq!(i.rgba.len(),64*64*4);
+    assert_eq!(i.rgba[3],0);
+    assert_eq!(i.rgba[4*(32*64+32)+3],255);
 }
