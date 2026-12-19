@@ -183,6 +183,7 @@ pub struct App {
     gl_state: Arc<Mutex<MpvGlState>>,
 
     // Dialog channel
+    dialog_ctx: Context,
     dialog_tx: Sender<DialogResult>,
     dialog_rx: Receiver<DialogResult>,
 
@@ -262,6 +263,7 @@ impl App {
             mpv,
             settings: shared_settings,
             gl_state: Arc::new(Mutex::new(MpvGlState::default())),
+            dialog_ctx: cc.egui_ctx.clone(),
             dialog_tx,
             dialog_rx,
             playing: false,
@@ -362,6 +364,7 @@ impl App {
 
     fn spawn_file_dialog(&self) {
         let tx = self.dialog_tx.clone();
+        let wake = self.dialog_ctx.clone();
         std::thread::spawn(move || {
             if let Some(files) = rfd::FileDialog::new()
                 .set_title("Abrir Arquivos de Mídia")
@@ -375,24 +378,28 @@ impl App {
                 .pick_files()
             {
                 let _ = tx.send(DialogResult::Files(files));
+                wake.request_repaint();
             }
         });
     }
 
     fn spawn_folder_dialog(&self) {
         let tx = self.dialog_tx.clone();
+        let wake = self.dialog_ctx.clone();
         std::thread::spawn(move || {
             if let Some(folder) = rfd::FileDialog::new()
                 .set_title("Abrir Pasta de Mídia")
                 .pick_folder()
             {
                 let _ = tx.send(DialogResult::Folder(folder));
+                wake.request_repaint();
             }
         });
     }
 
     fn spawn_subtitle_dialog(&self) {
         let tx = self.dialog_tx.clone();
+        let wake = self.dialog_ctx.clone();
         std::thread::spawn(move || {
             if let Some(file) = rfd::FileDialog::new()
                 .set_title("Adicionar Legenda")
@@ -400,6 +407,7 @@ impl App {
                 .pick_file()
             {
                 let _ = tx.send(DialogResult::Subtitle(file));
+                wake.request_repaint();
             }
         });
     }
@@ -486,15 +494,20 @@ impl App {
         }
         self.extras_key=None;
     }
-    fn apply_video_extras(&mut self, ctx:&Context) {
-        let info=self.mpv.media_info();
-        let settings=self.settings.lock().unwrap().clone();
-        let area=self.layout(ctx.screen_rect()).video.size()*ctx.pixels_per_point();
+    fn apply_video_extras(&mut self, ctx:&Context, info:&MediaInfo, layout:&LayoutRects) {
+        let settings=self.settings.lock().unwrap();
+        let area=layout.video.size()*ctx.pixels_per_point();
         let allowed=!self.monitor.reduced && crate::cinema::allow_shader(settings.video.film_mode,settings.video.fsr_enabled,info.width,info.height,area.x,area.y)
             && self.current_media.is_some();
-        let key=(info.width,info.height,allowed,settings.video.film_mode,settings.video.dynamic_hdr,crate::video_policy::is_hdr(&info.transfer),settings.video.fsr_path.clone());
-        if self.extras_key.as_ref()==Some(&key){return;}
-        self.extras_key=Some(key);
+        let hdr=crate::video_policy::is_hdr(&info.transfer);
+        let v=&settings.video;
+        if let Some((w,h,a,f,d,t,path))=&self.extras_key {
+            if (*w,*h,*a,*f,*d,*t)==(info.width,info.height,allowed,v.film_mode,v.dynamic_hdr,hdr) && path==&v.fsr_path {return;}
+        }
+        self.extras_key=Some((info.width,info.height,allowed,v.film_mode,v.dynamic_hdr,hdr,v.fsr_path.clone()));
+        let snapshot=settings.clone();
+        drop(settings);
+        let settings=snapshot;
         let dynamic=!self.monitor.reduced && !settings.video.film_mode && settings.video.dynamic_hdr && crate::video_policy::is_hdr(&info.transfer);
         if dynamic {
             for (k,v) in [("target-prim","bt.709"),("target-trc","bt.1886"),("tone-mapping","bt.2390"),("hdr-compute-peak","yes")] {
@@ -531,6 +544,7 @@ impl App {
     }
     fn profile_dialog(&self, kind:u8) {
         let tx=self.dialog_tx.clone();
+        let wake = self.dialog_ctx.clone();
         std::thread::spawn(move||{
             let file=match kind {
                 0=>rfd::FileDialog::new().add_filter("GLSL",&["glsl"]).pick_file(),
@@ -538,7 +552,7 @@ impl App {
                 2=>rfd::FileDialog::new().set_file_name("cinema-profile.json").add_filter("JSON",&["json"]).save_file(),
                 _=>rfd::FileDialog::new().set_file_name("diagnostico.txt").add_filter("Texto",&["txt"]).save_file(),
             };
-            if let Some(path)=file {let _=tx.send(match kind {0=>DialogResult::Shader(path),1=>DialogResult::ImportProfile(path),2=>DialogResult::ExportProfile(path),_=>DialogResult::ExportDiagnostics(path)});}
+            if let Some(path)=file {let _=tx.send(match kind {0=>DialogResult::Shader(path),1=>DialogResult::ImportProfile(path),2=>DialogResult::ExportProfile(path),_=>DialogResult::ExportDiagnostics(path)});wake.request_repaint();}
         });
     }
     fn diagnostic_text(&self)->String{
@@ -548,7 +562,7 @@ impl App {
         for err in &self.playback_errors{text.push_str(&format!("Erro: {err}\n"));}
         text
     }
-    fn update_from_mpv(&mut self, ctx: &Context) {
+    fn update_from_mpv(&mut self, ctx: &Context) -> MediaInfo {
         for event in self.mpv.poll_events() {
             match event {
                 PlayerEvent::StartFile => {
@@ -630,12 +644,12 @@ impl App {
                 self.flash_osd("Assistente: perfil leve para este vídeo");
             }
         } else if self.monitor.reduced || self.monitor.samples>0 {self.monitor=Default::default();self.extras_key=None;}
-        self.apply_video_extras(ctx);
         if self.playing {
             ctx.request_repaint_after(Duration::from_millis(200));
         } else {
-            ctx.request_repaint_after(Duration::from_millis(250));
+            ctx.request_repaint_after(Duration::from_millis(750));
         }
+        info
     }
 
     fn sync_media_info(&mut self) {
@@ -787,10 +801,11 @@ impl App {
 
     fn draw(&mut self, ctx: &Context) {
         self.poll_dialog_results();
-        self.update_from_mpv(ctx);
+        let info=self.update_from_mpv(ctx);
 
         let available = ctx.screen_rect();
         let layout = self.layout(available);
+        self.apply_video_extras(ctx,&info,&layout);
 
         if !self.fullscreen {
             self.draw_title_bar(ctx, &layout);
@@ -802,9 +817,9 @@ impl App {
         self.draw_video(ctx, &layout);
 
         if !self.fullscreen {
-            self.draw_seekbar(ctx, &layout);
+            self.draw_seekbar(ctx, &layout,&info);
             self.draw_controls(ctx, &layout);
-            self.draw_status_bar(ctx, &layout);
+            self.draw_status_bar(ctx, &layout,&info);
         }
 
         if self.show_playlist {
@@ -1410,7 +1425,7 @@ impl App {
         );
     }
 
-    fn draw_seekbar(&mut self, ctx: &Context, layout: &LayoutRects) {
+    fn draw_seekbar(&mut self, ctx: &Context, layout: &LayoutRects, info:&MediaInfo) {
         let strip = layout.seek_strip;
         let dur = self.duration.max(0.0);
         let time_from_x = |x: f32| -> f64 {
@@ -1501,7 +1516,7 @@ impl App {
         if dur > 0.0 {
             painter.circle_filled(Pos2::new(marker_x, strip.center().y), 4.0, ACCENT);
         }
-        self.draw_thumbnail(ctx,layout);
+        self.draw_thumbnail(ctx,layout,info);
         if let Some(h) = self.hover_seek {
             if !self.dragging_seek && dur > 0.0 {
                 let hf = (h / dur).clamp(0.0, 1.0) as f32;
@@ -1546,7 +1561,7 @@ impl App {
         }
     }
 
-    fn draw_thumbnail(&mut self,ctx:&Context,layout:&LayoutRects){
+    fn draw_thumbnail(&mut self,ctx:&Context,layout:&LayoutRects,info:&MediaInfo){
         if let Some(worker)=self.preview_worker.as_ref(){
             match worker.try_recv(){
                 Ok((key,result))=>{
@@ -1560,7 +1575,6 @@ impl App {
         let enabled=!self.monitor.reduced && self.settings.lock().unwrap().ui.seek_preview;
         let Some(media)=self.current_media.as_ref() else {self.preview_candidate=None;return;};
         let Some(hover)=self.hover_seek else {self.preview_candidate=None;return;};
-        let info=self.mpv.media_info();
         if !enabled || self.dragging_seek || media.kind!=MediaKind::Video || !media.path.is_file() || (self.playing && (info.width>1920 || info.height>1080)){
             self.preview_candidate=None;return;
         }
@@ -1652,7 +1666,7 @@ impl App {
         }
     }
 
-    fn draw_status_bar(&self, ctx: &Context, layout: &LayoutRects) {
+    fn draw_status_bar(&self, ctx: &Context, layout: &LayoutRects, info:&MediaInfo) {
         if layout.status.height() <= 0.0 {
             return;
         }
@@ -1665,7 +1679,6 @@ impl App {
         let col = chrome(ctx, Color32::from_rgb(0xc0, 0xc0, 0xc0));
 
         let cache_label;
-        let info = self.mpv.media_info();
         let state = match self.mpv.state() {
             PlaybackState::Playing | PlaybackState::Buffering if info.waiting_for_cache => {
                 cache_label = info.cache_percent.map(|p| format!("Carregando {p}%"))
@@ -2403,7 +2416,7 @@ impl App {
                         if !info.track_list.is_empty() {
                             ui.separator();
                             ui.label("Faixas:");
-                            for t in &info.track_list {
+                            for t in info.track_list.iter() {
                                 let mark = if t.selected { "●" } else { "○" };
                                 ui.label(format!(
                                     "{} [{}] #{} {} ({}) {}",

@@ -55,7 +55,7 @@ pub struct MediaInfo {
     pub cache_percent: Option<i64>,
     pub avsync: Option<f64>,
     pub vo_active: String,
-    pub track_list: Vec<TrackInfo>,
+    pub track_list: Arc<[TrackInfo]>,
 }
 
 #[derive(Debug, Clone)]
@@ -131,7 +131,7 @@ impl Default for MediaInfo {
             cache_percent: None,
             avsync: None,
             vo_active: String::new(),
-            track_list: Vec::new(),
+            track_list: Arc::from([]),
         }
     }
 }
@@ -435,8 +435,9 @@ impl MpvPlayer {
             return false;
         };
 
+        // Consume only pending updates. A concurrent callback stays set for the next paint.
+        if !self.needs_render.swap(false, Ordering::AcqRel) && !force { return false; }
         unsafe {
-            self.needs_render.store(false, Ordering::Release);
             let flags = mpv_render_context_update(state.ctx);
             // Retain and blit the existing FBO when the UI redraws without a
             // video update. Force redraw only on a fresh/resized target.
@@ -784,7 +785,7 @@ impl MpvPlayer {
                 sample_rate,
             });
         }
-        self.media_info.lock().unwrap().track_list = tracks;
+        self.media_info.lock().unwrap().track_list = tracks.into();
     }
 
     // --- Low-level property & command helpers ---
@@ -1223,5 +1224,16 @@ impl Drop for MpvPlayer {
                 guard.0 = std::ptr::null_mut();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    #[test]
+    fn media_snapshots_share_immutable_tracks() {
+        let info=MediaInfo::default();
+        let snapshot=info.clone();
+        assert!(Arc::ptr_eq(&info.track_list,&snapshot.track_list));
     }
 }
