@@ -1,8 +1,8 @@
 [package]
 name = "linux-media-player"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
-description = "Lightweight native Linux media player with MPV backend - K-Lite equivalent for Linux"
+description = "K Player — lightweight native media player with MPV backend"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer"
 categories = ["multimedia", "gui"]
@@ -59,3 +59,12 @@ debug = true
 default = ["wayland", "x11"]
 wayland = ["eframe/wayland"]
 x11 = ["eframe/x11"]
+
+# Optional profile: compare binary size and playback against the normal release.
+[profile.compact]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

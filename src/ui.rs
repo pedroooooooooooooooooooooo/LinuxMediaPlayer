@@ -537,7 +537,7 @@ impl App {
     }
     fn diagnostic_text(&self)->String{
         let info=self.mpv.media_info();
-        let mut text=format!("Linux Media Player - diagnóstico\nResolução: {}x{}\nVídeo: {}\nÁudio: {}\nHWDec: {}\nQuadros perdidos: {} / {}\n",info.width,info.height,info.video_codec,info.audio_codec,info.hwdec_active,info.dropped_frames,info.decoder_drops);
+        let mut text=format!("K Player - diagnóstico\nResolução: {}x{}\nVídeo: {}\nÁudio: {}\nHWDec: {}\nQuadros perdidos: {} / {}\n",info.width,info.height,info.video_codec,info.audio_codec,info.hwdec_active,info.dropped_frames,info.decoder_drops);
         for (name,value) in self.mpv.technical_details(){text.push_str(&format!("{name}: {value}\n"));}
         for err in &self.playback_errors{text.push_str(&format!("Erro: {err}\n"));}
         text
@@ -843,7 +843,7 @@ impl App {
             .current_media
             .as_ref()
             .and_then(|m| m.path.file_name().and_then(|s| s.to_str()))
-            .unwrap_or("Linux Media Player");
+            .unwrap_or("K Player");
 
         let title_clip = Rect::from_min_max(Pos2::new(tb.left() + 34.0, tb.top()), Pos2::new(tb.right() - 218.0, tb.bottom()));
         painter.with_clip_rect(title_clip).text(
@@ -889,7 +889,7 @@ impl App {
 
         let btns = [
             ("☰", menu_btn, false),
-            ("📋", pl_btn, false),
+            ("≡", pl_btn, false),
             ("—", min_btn, false),
             (if self.window_maximized { "❐" } else { "□" }, max_btn, false),
             ("✕", close_btn, true),
@@ -1055,7 +1055,9 @@ impl App {
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(210.0);
+                    ui.set_min_width(220.0);
+                    ui.visuals_mut().button_frame = false;
+                    ui.spacing_mut().item_spacing.y = 3.0;
                     match menu_idx {
                         0 => {
                             if ui.button("Abrir Arquivo... (Ctrl+O)").on_hover_text("Escolher arquivos de vídeo ou áudio do computador.").clicked() {
@@ -1147,7 +1149,7 @@ impl App {
                                 close_menu = true;
                             }
                             let film = self.settings.lock().unwrap().video.film_mode;
-                            if ui.selectable_label(film, "Modo Filme (HDR → SDR)").on_hover_text("Conversão HDR para SDR leve, sem processamento extra.").clicked() {
+                            if ui.selectable_label(film, "Modo Filme (HDR para SDR)").on_hover_text("Conversão HDR para SDR leve, sem processamento extra.").clicked() {
                                 self.toggle_film_mode();
                                 close_menu = true;
                             }
@@ -1309,15 +1311,15 @@ impl App {
             painter.add(callback);
         } else if let Some(ref media) = self.current_media {
             let label = match media.kind {
-                MediaKind::Audio => format!("🎵 {}", media.path.display()),
-                MediaKind::Image => format!("🖼 {}", media.path.display()),
-                _ => format!("🎬 {}", media.path.display()),
+                MediaKind::Audio => format!("Áudio: {}", media.path.display()),
+                MediaKind::Image => format!("Imagem: {}", media.path.display()),
+                _ => format!("Vídeo: {}", media.path.display()),
             };
             self.draw_video_placeholder(&painter, vr, &label, media.kind == MediaKind::Video);
         } else {
             let center = vr.center();
             painter.text(center - Vec2::new(0.0, 62.0), Align2::CENTER_CENTER,
-                "Linux Media Player", FontId::proportional(24.0), Color32::from_rgb(232, 236, 243));
+                "K Player", FontId::proportional(24.0), Color32::from_rgb(232, 236, 243));
             painter.text(center - Vec2::new(0.0, 32.0), Align2::CENTER_CENTER,
                 "Arraste um arquivo de mídia para começar", FontId::proportional(14.0), Color32::from_rgb(160, 170, 187));
             let open = Rect::from_center_size(center + Vec2::new(0.0, 12.0), Vec2::new(144.0, 38.0));
@@ -1582,9 +1584,9 @@ impl App {
             ("forward", "+10", "Avançar 10 segundos", false),
             ("next", "›", "Reproduzir o próximo arquivo da lista", false),
             ("stop", "■", "Parar a reprodução", false),
-            ("film", if film { "Filme ✓" } else { "Filme" }, "Modo Filme: conversão leve de HDR para SDR; sem filtros extras.", film),
+            ("film", "Filme", "Modo Filme: conversão leve de HDR para SDR; sem filtros extras.", film),
             ("decoder", "CPU/GPU", "Escolher manualmente a decodificação e verificar o método realmente ativo.", false),
-            ("hdmi", if hdmi { "HDMI ✓" } else { "HDMI" }, "Enviar áudio codificado pelo HDMI se o equipamento for compatível.", hdmi),
+            ("hdmi", "HDMI", "Enviar áudio codificado pelo HDMI se o equipamento for compatível.", hdmi),
             ("mute", if self.muted { "Mudo" } else { "Som" }, "Ativar ou desativar o som (M)", false),
         ];
         for (i, (id, label, tip, selected)) in controls.into_iter().enumerate() {
@@ -1647,7 +1649,7 @@ impl App {
 
         let state = match self.mpv.state() {
             PlaybackState::Playing => "▶ Reproduzindo",
-            PlaybackState::Paused => "⏸ Pausado",
+            PlaybackState::Paused => "Pausado",
             PlaybackState::Buffering => "Carregando",
             PlaybackState::Error => "Erro",
             PlaybackState::Stopped => "■ Parado",
@@ -1678,7 +1680,7 @@ impl App {
                     badges.push((track.codec.to_uppercase(), col));
                 }
                 if self.settings.lock().unwrap().video.film_mode && crate::video_policy::is_hdr(&info.transfer) {
-                    badges.push(("HDR → SDR".to_string(), col));
+                    badges.push(("HDR para SDR".to_string(), col));
                 }
             }
             if let Some(track) = info.track_list.iter().find(|t| t.track_type == "audio" && t.selected) {
@@ -1737,7 +1739,7 @@ impl App {
                         painter.text(
                             Pos2::new(head_rect.left() + 12.0, head_rect.center().y),
                             Align2::LEFT_CENTER,
-                            "📋 Lista de Reprodução",
+                            "Lista de Reprodução",
                             FontId::proportional(13.0),
                             chrome(ctx, Color32::from_rgb(0xf4, 0xf4, 0xf4)),
                         );
@@ -1761,7 +1763,7 @@ impl App {
 
                         for (r, box_r, sym) in [
                             (&r_add, add_rect, "+"),
-                            (&r_clr, clr_rect, "🗑"),
+                            (&r_clr, clr_rect, "X"),
                             (&r_close, close_rect, "✕"),
                         ] {
                             if r.hovered() {
@@ -1900,7 +1902,7 @@ impl App {
             StrokeKind::Inside,
         );
 
-        let labels = ["⏮ Início", "⏪ -20s", "⏪ -5s", "⏩ +5s", "⏩ +20s", "⏭ Fim"];
+        let labels = ["Início", "-20s", "-5s", "+5s", "+20s", "Fim"];
         let bw = nav_rect.width() / labels.len() as f32;
         let base_active = self.modal.is_none() && self.active_menu.is_none();
 
@@ -2026,35 +2028,35 @@ impl App {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(195.0);
-                    if ui.button(if self.playing { "⏸ Pausar" } else { "▶ Reproduzir" }).on_hover_text("Alternar reprodução e pausa.").clicked() {
+                    if ui.button(if self.playing { "Pausar" } else { "▶ Reproduzir" }).on_hover_text("Alternar reprodução e pausa.").clicked() {
                         self.toggle_playback();
                         close = true;
                     }
-                    if ui.button("⏹ Parar").on_hover_text("Parar a mídia atual.").clicked() {
+                    if ui.button("Parar").on_hover_text("Parar a mídia atual.").clicked() {
                         self.stop();
                         close = true;
                     }
                     ui.separator();
-                    if ui.button("📂 Abrir Arquivo...").on_hover_text("Escolher um arquivo local.").clicked() {
+                    if ui.button("Abrir Arquivo...").on_hover_text("Escolher um arquivo local.").clicked() {
                         self.spawn_file_dialog();
                         close = true;
                     }
-                    if ui.button("📁 Abrir Pasta...").on_hover_text("Adicionar mídias de uma pasta.").clicked() {
+                    if ui.button("Abrir Pasta...").on_hover_text("Adicionar mídias de uma pasta.").clicked() {
                         self.spawn_folder_dialog();
                         close = true;
                     }
-                    if ui.button("🌐 Abrir URL...").on_hover_text("Abrir um stream ou URL.").clicked() {
+                    if ui.button("Abrir URL...").on_hover_text("Abrir um stream ou URL.").clicked() {
                         self.modal = Some(ModalDialog::OpenUrl {
                             input: String::new(),
                         });
                         close = true;
                     }
                     ui.separator();
-                    if ui.button("📋 Lista de Reprodução").on_hover_text("Mostrar ou ocultar a playlist.").clicked() {
+                    if ui.button("Lista de Reprodução").on_hover_text("Mostrar ou ocultar a playlist.").clicked() {
                         self.show_playlist = !self.show_playlist;
                         close = true;
                     }
-                    if ui.button("🖥 Tela Cheia").on_hover_text("Expandir o vídeo para toda a tela.").clicked() {
+                    if ui.button("Tela Cheia").on_hover_text("Expandir o vídeo para toda a tela.").clicked() {
                         self.toggle_fullscreen(ctx);
                         close = true;
                     }
@@ -2062,7 +2064,7 @@ impl App {
                         self.modal = Some(ModalDialog::Decoder { draft: None, status: None });
                         close = true;
                     }
-                    if ui.button("⚙ Preferências").on_hover_text("Abrir as configurações do player.").clicked() {
+                    if ui.button("Preferências").on_hover_text("Abrir as configurações do player.").clicked() {
                         self.modal = Some(ModalDialog::Preferences);
                         close = true;
                     }
@@ -2192,7 +2194,7 @@ impl App {
                             next_modal = Some(ModalDialog::Decoder { draft: None, status: None });
                         }
                         let mut settings = self.settings.lock().unwrap();
-                        ui.small("Ajuste HDR → SDR pelo botão Modo Filme na barra de reprodução.");
+                        ui.small("Ajuste HDR para SDR pelo botão Modo Filme na barra de reprodução.");
                         ui.small("Sem filtros de ampliação, nitidez ou interpolação.");
                         ui.separator();
                         ui.heading("Áudio");
@@ -2233,9 +2235,9 @@ impl App {
                 egui::Window::new("Cinema e reprodução").open(&mut open).collapsible(false).default_width(480.)
                     .max_height((ctx.screen_rect().height()-40.).max(180.)).vscroll(true).anchor(Align2::CENTER_CENTER,Vec2::ZERO).show(ctx,|ui|{
                     ui.heading("Vídeo");
-                    ui.checkbox(&mut draft.video.film_mode,"Modo Filme leve").on_hover_text("HDR → SDR estático, sem shaders ou análise dinâmica.");
+                    ui.checkbox(&mut draft.video.film_mode,"Modo Filme leve").on_hover_text("HDR para SDR estático, sem shaders ou análise dinâmica.");
                     ui.add_enabled_ui(!draft.video.film_mode,|ui|{
-                        ui.checkbox(&mut draft.video.dynamic_hdr,"HDR → SDR dinâmico (mais GPU)").on_hover_text("BT.2390 com análise de pico; desativado no Modo Filme.");
+                        ui.checkbox(&mut draft.video.dynamic_hdr,"HDR para SDR dinâmico (mais GPU)").on_hover_text("BT.2390 com análise de pico; desativado no Modo Filme.");
                         ui.checkbox(&mut draft.video.fsr_enabled,"FSR apenas abaixo de Full HD").on_hover_text("Só quando o vídeo é menor que 1920×1080 e a tela precisa ampliá-lo.");
                         if ui.button("Selecionar shader FSR.glsl...").on_hover_text("Selecionar um shader local opcional; não atua no Modo Filme.").clicked(){self.profile_dialog(0);}
                         ui.label(if draft.video.fsr_path.is_empty(){"Nenhum shader selecionado"}else{"Shader local selecionado"});
@@ -2288,7 +2290,7 @@ impl App {
                     match draft.save(){
                         Ok(())=>{self.mpv.apply_settings(&draft);let audio=self.mpv.set_audio_mode(&draft);
                             ctx.set_theme(if draft.ui.theme=="light"{egui::Theme::Light}else{egui::Theme::Dark});
-                            ctx.set_visuals(if draft.ui.theme=="light"{egui::Visuals::light()}else{egui::Visuals::dark()});
+                            ctx.set_visuals(if draft.ui.theme=="light"{egui::Visuals::light()}else{let mut v=egui::Visuals::dark();v.selection.bg_fill=Color32::from_rgb(36,91,172);v.selection.stroke=Stroke::new(1.,Color32::WHITE);v.window_fill=Color32::from_rgb(27,32,43);v});
                             *self.settings.lock().unwrap()=draft;self.extras_key=None;
                             self.flash_osd(if audio.is_ok(){"Configuração salva"}else{"Configuração salva; reinicie para aplicar áudio"});next_modal=None;},
                         Err(e)=>{self.flash_osd(&format!("Falha ao salvar: {e}"));next_modal=Some(ModalDialog::CinemaOptions{draft});}
@@ -2296,14 +2298,14 @@ impl App {
                 }else if cancel{next_modal=None;}else{next_modal=Some(ModalDialog::CinemaOptions{draft});}
             }
             ModalDialog::MpvOptions(mut editor) => {
-                let width = (ctx.screen_rect().width() - 48.0).clamp(300.0, 720.0);
+                let width = (ctx.screen_rect().width() - 48.0).clamp(300.0, 580.0);
                 let mut close = false;
-                egui::Window::new("Configurações do MPV")
+                egui::Window::new("Configurações avançadas")
                     .open(&mut open)
                     .collapsible(false)
                     .default_width(width)
                     .max_size(Vec2::new(width, (ctx.screen_rect().height() - 24.0).max(180.0)))
-                    .vscroll(true)
+                    .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .show(ctx, |ui| { close = editor.show(ui, &self.mpv); });
                 next_modal = if close { None } else { Some(ModalDialog::MpvOptions(editor)) };
@@ -2421,12 +2423,12 @@ impl App {
                     });
             }
             ModalDialog::About => {
-                egui::Window::new("Sobre — Linux Media Player")
+                egui::Window::new("Sobre — K Player")
                     .open(&mut open)
                     .collapsible(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .show(ctx, |ui| {
-                        ui.heading(concat!("Linux Media Player v", env!("CARGO_PKG_VERSION")));
+                        ui.heading(concat!("K Player v", env!("CARGO_PKG_VERSION")));
                         ui.label("Player de mídia nativo em Rust com backend libmpv.");
                         ui.label("Renderização OpenGL integrada, decodificação por hardware conforme o suporte do sistema e legendas ASS/SRT/VTT.");
                         ui.separator();

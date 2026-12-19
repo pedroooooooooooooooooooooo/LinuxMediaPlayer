@@ -3,10 +3,10 @@
   <id>org.linuxmediaplayer.Player</id>
   <launchable type="desktop-id">org.linuxmediaplayer.Player.desktop</launchable>
   <metadata_license>CC0-1.0</metadata_license>
-  <name>Linux Media Player</name>
+  <name>K Player</name>
   <summary>Lightweight native media player with MPV backend</summary>
   <description>
-    <p>Linux Media Player is a modern, lightweight media player built in Rust with MPV as its backend.
+    <p>K Player is a modern, lightweight media player built in Rust with MPV as its backend.
     It provides maximum format support and hardware acceleration for Intel, AMD, and NVIDIA GPUs.</p>
 
     <p>Key Features:</p>
@@ -35,13 +35,14 @@
 
   <project_license>MIT OR Apache-2.0</project_license>
   <developer id="org.linuxmediaplayer">
-    <name>Linux Media Player Team</name>
+    <name>K Player Team</name>
   </developer>
   <url type="homepage">https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer</url>
   <url type="bugtracker">https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/issues</url>
   <url type="donation">https://github.com/sponsors/pedroooooooooooooooooooooo</url>
 
   <releases>
+    <release version="1.3.0" date="2026-12-19"><description><p>K Player: clearer menus and compact advanced settings.</p></description></release>
     <release version="1.2.0" date="2026-12-18">
       <description>
         <p>Compact interface with contextual tooltips, simplified playback controls and manual CPU/GPU selection. Retains the lightweight OpenGL/libmpv playback engine.</p>
