@@ -6,6 +6,23 @@ use crate::core::MpvPlayer;
 
 type Values = BTreeMap<String, String>;
 
+fn choice_label(choice: &str) -> &str {
+    match choice {
+        "yes" => "Ligado",
+        "no" => "Desligado",
+        "auto" => "Automático",
+        "auto-safe" => "Automático seguro",
+        "auto-copy" => "Automático com cópia",
+        "vaapi" => "VAAPI (Intel / AMD)",
+        "nvdec" => "NVDEC (NVIDIA)",
+        "vdpau" => "VDPAU",
+        "vaapi-copy" => "VAAPI com cópia",
+        "nvdec-copy" => "NVDEC com cópia",
+        "vdpau-copy" => "VDPAU com cópia",
+        _ => choice,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     Toggle,
@@ -200,7 +217,7 @@ fn set_hwdec_at(path: &Path, mode: &str, previous: &str,
     mut apply: impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
     if !valid("hwdec", mode) { return Err("Decodificador inválido".into()); }
     let original = read_optional(path).map_err(|e| e.to_string())?;
-    let initial = original.as_deref().unwrap_or("# Opções avançadas do Linux Media Player\n");
+    let initial = original.as_deref().unwrap_or("# Opções avançadas do K Player\n");
     let before = parse(initial);
     let mut after = before.clone();
     after.insert("hwdec".into(), mode.into());
@@ -251,7 +268,7 @@ impl Editor {
     }
 
     fn save(&mut self, mpv: &MpvPlayer) -> io::Result<()> {
-        let initial = self.original.as_deref().unwrap_or("# Opções avançadas do Linux Media Player\n");
+        let initial = self.original.as_deref().unwrap_or("# Opções avançadas do K Player\n");
         let updated = update_text(initial, &self.saved, &self.draft);
         save_document(&self.path, &self.original, &updated)?;
         let mut accepted = 0;
@@ -297,52 +314,49 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui, mpv: &MpvPlayer) -> bool {
-        ui.label("Ajuste o MPV sem escrever comandos. O Modo Filme controla a conversão HDR → SDR. Filtros de melhora de resolução foram removidos.");
-        ui.small("Padrão usa a configuração normal do player.");
-        ui.small(self.path.display().to_string());
+        ui.label("Escolha uma categoria e ajuste somente o que precisar.");
         ui.horizontal_wrapped(|ui| {
             for group in GROUPS {
-                ui.selectable_value(&mut self.group, (*group).to_owned(), *group).on_hover_text(format!("Mostrar opções de {group}."));
+                ui.selectable_value(&mut self.group, (*group).to_owned(), *group)
+                    .on_hover_text(format!("Mostrar opções de {group}."));
             }
         });
-        ui.horizontal(|ui| {
-            ui.label("Buscar:");
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Nome da opção ou comando")).on_hover_text("Buscar opções pelo nome ou comando MPV.");
-        });
+        ui.add(egui::TextEdit::singleline(&mut self.search)
+            .hint_text("Buscar configuração").desired_width(f32::INFINITY))
+            .on_hover_text("Buscar pelo nome, comando ou descrição.");
+        ui.separator();
         let query = self.search.trim().to_lowercase();
         let mut visible = 0;
-        // Persistent search and independent scroll area keep the actions visible.
-        let height = (ui.ctx().screen_rect().height()*0.48).clamp(120.0,420.0);
+        let height = (ui.ctx().screen_rect().height() - 205.0).clamp(85.0, 350.0);
         egui::ScrollArea::vertical().id_salt("mpv-options-scroll").max_height(height).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 7.0;
+            ui.spacing_mut().item_spacing.y = 8.0;
             for option in OPTIONS {
                 if (query.is_empty() && option.group != self.group)
                     || (!query.is_empty() && !format!("{} {} {} {}",option.name,option.key,option.group,option.help).to_lowercase().contains(&query)) { continue; }
                 visible += 1;
                 ui.push_id(option.key, |ui| {
-                    ui.strong(option.name);
-                    ui.label(option.help);
                     let mut value = self.draft.get(option.key).cloned();
-                    let available = self.current.get(option.key).and_then(|v| v.as_deref());
-                    ui.small(format!("{}  •  MPV nesta sessão: {}", option.key, available.unwrap_or("indisponível")));
+                    let active = self.current.get(option.key).and_then(|v| v.as_deref()).unwrap_or("indisponível");
+                    let tip = format!("{}\nComando: {}\nNesta sessão: {}", option.help, option.key, active);
                     ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut value, None, "Padrão").on_hover_text(option.help);
-                        match option.kind {
-                            Kind::Toggle => {
-                                ui.selectable_value(&mut value, Some("yes".to_owned()),"Ligado").on_hover_text(option.help);
-                                ui.selectable_value(&mut value, Some("no".to_owned()),"Desligado").on_hover_text(option.help);
-                            }
-                            Kind::Choices(choices) => {
+                        ui.add_sized([220.0, 28.0], egui::Label::new(option.name)).on_hover_text(&tip);
+                        let label = value.as_deref().map(choice_label).unwrap_or("Padrão");
+                        egui::ComboBox::from_id_salt("value")
+                            .width(180.0).selected_text(label)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut value, None, "Padrão").on_hover_text("Usar a configuração normal do K Player.");
+                                let choices: &[&str] = match option.kind {
+                                    Kind::Toggle => &["yes", "no"],
+                                    Kind::Choices(choices) => choices,
+                                };
                                 for &choice in choices {
-                                    let label = match choice { "yes"=>"Ligado", "no"=>"Desligado", "auto"=>"Automático", _=>choice };
-                                    ui.selectable_value(&mut value, Some(choice.to_owned()),label).on_hover_text(option.help);
+                                    ui.selectable_value(&mut value, Some(choice.to_owned()), choice_label(choice)).on_hover_text(&tip);
                                 }
-                            }
-                        }
+                            }).response.on_hover_text(&tip);
                     });
                     if let Some(ref value) = value {
                         if !valid(option.key,value) {
-                            ui.label(format!("Valor externo preservado, não aplicado: {value}"));
+                            ui.small(format!("Valor externo preservado: {value}"));
                         }
                     }
                     if let Some(value) = value { self.draft.insert(option.key.to_owned(),value); }
@@ -353,19 +367,24 @@ impl Editor {
             if visible == 0 { ui.label("Nenhuma opção encontrada."); }
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Importar do MPV original").on_hover_text("Importar opções reconhecidas do mpv.conf externo, sem modificá-lo.").clicked() {
-                if let Err(err) = self.import_standalone() { self.status = err.to_string(); self.error = true; }
-            }
-            if ui.button("Recarregar arquivo").on_hover_text("Ler novamente o arquivo local e descartar alterações ainda não salvas.").clicked() {
-                match Self::open(mpv) { Ok(editor) => *self = editor, Err(err) => { self.status=err.to_string(); self.error=true; } }
-            }
-            if ui.button("Restaurar padrões").on_hover_text("Preparar a remoção dos ajustes explícitos após salvar.").clicked() {
-                self.draft.clear();
-                self.status = "Alterações preparadas. Salve para confirmar.".to_owned();
-                self.error = false;
-            }
+            ui.menu_button("Gerenciar arquivo", |ui| {
+                if ui.button("Importar do MPV").on_hover_text("Importar opções reconhecidas sem modificar o MPV original.").clicked() {
+                    if let Err(err) = self.import_standalone() { self.status = err.to_string(); self.error = true; }
+                    ui.close_menu();
+                }
+                if ui.button("Recarregar").on_hover_text("Descartar alterações não salvas e reler o arquivo.").clicked() {
+                    match Self::open(mpv) { Ok(editor) => *self = editor, Err(err) => { self.status=err.to_string(); self.error=true; } }
+                    ui.close_menu();
+                }
+                if ui.button("Restaurar padrões").on_hover_text("Preparar a remoção dos ajustes explícitos após salvar.").clicked() {
+                    self.draft.clear();
+                    self.status = "Salve para confirmar a restauração.".to_owned();
+                    self.error = false;
+                    ui.close_menu();
+                }
+            });
+            ui.label("Sobre o arquivo").on_hover_text(format!("{}\nOpções externas e perfis são preservados. O Modo Filme controla HDR para SDR.", self.path.display()));
         });
-        ui.label("Opções externas não reconhecidas e perfis são preservados, mas não executados pelo app.");
         if !self.status.is_empty() {
             if self.error { ui.colored_label(egui::Color32::LIGHT_RED, &self.status); }
             else { ui.label(&self.status); }

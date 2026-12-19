@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Linux Media Player
+Name=K Player
 GenericName=Media Player
 Comment=Lightweight native media player with hardware acceleration (MPV backend)
 Keywords=video;audio;media;player;mpv;hardware;acceleration;hdr;passthrough;

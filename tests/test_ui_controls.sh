@@ -14,7 +14,7 @@ xvfb-run -a -s "-screen 0 640x360x24" bash -euo pipefail -c '
   PID=$!
   trap "kill $PID 2>/dev/null || true; wait $PID 2>/dev/null || true" EXIT
   for i in {1..60}; do
-    WIN="$(xdotool search --onlyvisible --name "Linux Media Player" | head -1 || true)"
+    WIN="$(xdotool search --onlyvisible --name "K Player" | head -1 || true)"
     if [[ -n "$WIN" ]] && grep -q "libmpv OpenGL render context initialized" "$WORK/app.log"; then break; fi
     kill -0 "$PID" || { cat "$WORK/app.log"; exit 1; }
     sleep 0.25

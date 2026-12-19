@@ -9,7 +9,7 @@ cd "$ROOT_DIR"
 ARCH="$(uname -m)"
 command -v cargo >/dev/null || { echo "cargo missing" >&2; exit 1; }
 command -v curl >/dev/null || { echo "curl missing" >&2; exit 1; }
-APP_NAME="LinuxMediaPlayer"
+APP_NAME="KPlayer"
 APP_ID="org.linuxmediaplayer.Player"
 APPDIR="$ROOT_DIR/target/AppDir"
 DIST_DIR="$ROOT_DIR/dist"

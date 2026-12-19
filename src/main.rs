@@ -1,4 +1,4 @@
-//! Linux Media Player - Native Rust media player with MPV backend
+//! K Player - Native Rust media player with MPV backend
 //! Universal Linux media player: hardware acceleration, HDR, passthrough, subtitles
 
 use linux_media_player::{config, core, ui, util};
@@ -15,7 +15,7 @@ use tracing_subscriber::EnvFilter;
 #[command(
     name = "linux-media-player",
     version,
-    about = "Native Linux Media Player with MPV backend"
+    about = "Native K Player with MPV backend"
 )]
 struct Args {
     /// Files, folders, or URLs to play
@@ -123,7 +123,7 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Linux Media Player")
+            .with_title("K Player")
             .with_inner_size([args.width as f32, args.height as f32])
             .with_min_inner_size([640.0, 360.0])
             .with_decorations(false)
@@ -135,7 +135,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Linux Media Player",
+        "K Player",
         native_options,
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
@@ -207,8 +207,16 @@ fn apply_dark_theme(ctx: &egui::Context) {
 
     style.visuals.selection.bg_fill = egui::Color32::from_rgb(36, 91, 172);
     style.visuals.selection.stroke =
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x00, 0x5a, 0x9e));
+        egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
 
+    // Always maintain readable text on selected, hovered and inactive controls.
+    style.visuals.widgets.noninteractive.fg_stroke.color = egui::Color32::from_rgb(224, 230, 240);
+    style.visuals.widgets.inactive.fg_stroke.color = egui::Color32::from_rgb(232, 237, 245);
+    style.visuals.widgets.hovered.fg_stroke.color = egui::Color32::WHITE;
+    style.visuals.widgets.active.fg_stroke.color = egui::Color32::WHITE;
+    style.visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(33, 40, 52);
+    style.visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(45, 56, 74);
+    style.visuals.widgets.active.weak_bg_fill = egui::Color32::from_rgb(36, 91, 172);
     style.visuals.hyperlink_color = egui::Color32::from_rgb(0x60, 0xc0, 0xff);
     style.visuals.warn_fg_color = egui::Color32::from_rgb(0xff, 0xb8, 0x00);
     style.visuals.error_fg_color = egui::Color32::from_rgb(0xff, 0x6b, 0x6b);

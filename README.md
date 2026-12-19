@@ -1,4 +1,4 @@
-# Linux Media Player (Rust)
+# K Player (Rust)
 
 **Version 1.1.0 — Cinema em Casa.** See the [major update notes](docs/MAJOR_UPDATE.md) for new controls, limitations, tests and the roadmap.
 
@@ -58,9 +58,9 @@ Actual codec support and hardware acceleration depend on the installed libmpv an
 ### Pre-built Binary (when a release is available)
 ```bash
 # Download latest release
-wget https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/releases/latest/download/LinuxMediaPlayer-x86_64.AppImage
-chmod +x LinuxMediaPlayer-x86_64.AppImage
-./LinuxMediaPlayer-x86_64.AppImage
+wget https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/releases/latest/download/KPlayer-x86_64.AppImage
+chmod +x KPlayer-x86_64.AppImage
+./KPlayer-x86_64.AppImage
 ```
 
 ### From Source (Universal Linux — Debian/Ubuntu, Fedora, Arch, openSUSE, Void, Alpine)
@@ -77,12 +77,12 @@ cd LinuxMediaPlayer
 
 ### Universal Packages (AppImage & Flatpak)
 ```bash
-# Build portable AppImage (dist/LinuxMediaPlayer-*.AppImage)
+# Build portable AppImage (dist/KPlayer-*.AppImage)
 ./scripts/build_appimage.sh
 
-# Build Flatpak bundle (dist/LinuxMediaPlayer-*.flatpak)
+# Build Flatpak bundle (dist/KPlayer-*.flatpak)
 ./scripts/build_flatpak.sh
-flatpak install --user dist/LinuxMediaPlayer-*.flatpak
+flatpak install --user dist/KPlayer-*.flatpak
 ```
 
 ### Install System-wide
@@ -377,3 +377,7 @@ avançados continuam nos menus (o botão de menu no título permite ocultá-los)
 Em telas estreitas, o atalho HDMI fica no menu Áudio e o avanço de quadro
 está no menu Reprodução. Mantém libmpv/OpenGL e política de vídeo leve;
 não adiciona dependências gráficas, animações de espera ou shaders.
+
+## v1.3.0 — K Player
+
+Novo nome, maior contraste nas opções e editor avançado com categorias, busca e seletores compactos. O identificador Flatpak, binário interno e caminhos de configuração permanecem compatíveis com instalações anteriores. O perfil Cargo `compact` é opcional para comparar tamanho sem alterar o perfil de produção. Vulkan experimental permanece em branch separada.

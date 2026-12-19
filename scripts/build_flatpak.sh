@@ -57,7 +57,7 @@ flatpak-builder \
     "$MANIFEST"
 
 mkdir -p "$DIST_DIR"
-OUT_BUNDLE="$DIST_DIR/LinuxMediaPlayer-${ARCH}.flatpak"
+OUT_BUNDLE="$DIST_DIR/KPlayer-${ARCH}.flatpak"
 flatpak build-bundle "$REPO_DIR" "$OUT_BUNDLE" "$APP_ID"
 
 echo ""
