@@ -42,6 +42,7 @@
   <url type="donation">https://github.com/sponsors/pedroooooooooooooooooooooo</url>
 
   <releases>
+    <release version="1.4.2" date="2026-12-19"><description><p>New application icon, font-independent controls and updated documentation.</p></description></release>
     <release version="1.3.0" date="2026-12-19"><description><p>K Player: clearer menus and compact advanced settings.</p></description></release>
     <release version="1.2.0" date="2026-12-18">
       <description>

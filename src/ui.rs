@@ -858,18 +858,13 @@ impl App {
             Stroke::new(1.0_f32, chrome(ctx, Color32::from_rgb(0x1e, 0x1e, 0x1e))),
         );
 
-        painter.circle_filled(
-            Pos2::new(tb.left() + 18.0, tb.center().y),
-            10.0,
-            ACCENT,
-        );
-        painter.text(
-            Pos2::new(tb.left() + 18.0, tb.center().y),
-            Align2::CENTER_CENTER,
-            "▶",
-            FontId::proportional(11.0),
-            Color32::WHITE,
-        );
+        let logo=Pos2::new(tb.left()+18.,tb.center().y);
+        painter.rect_filled(Rect::from_center_size(logo,Vec2::splat(22.)),5.,Color32::from_rgb(25,81,173));
+        let point=|x,y|logo+Vec2::new(x,y);
+        for (a,b) in [((-5.,-5.),(-5.,5.)),((-4.,0.),(2.,-5.)),((-4.,0.),(2.,5.))] {
+            painter.line_segment([point(a.0,a.1),point(b.0,b.1)],Stroke::new(2.4,Color32::WHITE));
+        }
+        painter.add(egui::Shape::convex_polygon(vec![point(3.,-3.),point(8.,0.),point(3.,3.)],Color32::from_rgb(114,244,237),Stroke::NONE));
 
         let title = self
             .current_media
@@ -920,11 +915,9 @@ impl App {
         }
 
         let btns = [
-            ("☰", menu_btn, false),
-            ("≡", pl_btn, false),
-            ("—", min_btn, false),
-            (if self.window_maximized { "❐" } else { "□" }, max_btn, false),
-            ("✕", close_btn, true),
+            ("menu", menu_btn, false), ("list", pl_btn, false),
+            ("min", min_btn, false), (if self.window_maximized {"restore"} else {"max"},max_btn,false),
+            ("close",close_btn,true),
         ];
 
         for (idx, (label, rect, is_close)) in btns.iter().enumerate() {
@@ -939,13 +932,7 @@ impl App {
                 painter.rect_filled(*rect, 0.0, fill);
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                *label,
-                FontId::proportional(13.0),
-                chrome(ctx, Color32::WHITE),
-            );
+            draw_icon(&painter,rect.center(),label,if *is_close && resp.hovered(){Color32::WHITE}else{chrome(ctx, Color32::WHITE)});
             if resp.clicked() && self.modal.is_none() {
                 match idx {
                     0 => {
@@ -1611,7 +1598,7 @@ impl App {
             ("open", "Abrir", "Abrir arquivos locais de vídeo ou áudio (Ctrl+O)", false),
             ("prev", "‹", "Reproduzir o arquivo anterior da lista", false),
             ("back", "−10", "Retroceder 10 segundos", false),
-            ("play", if self.playing { "Ⅱ" } else { "▶" }, "Reproduzir ou pausar (Espaço)", true),
+            ("play", if self.playing { "pause" } else { "play" }, "Reproduzir ou pausar (Espaço)", true),
             ("forward", "+10", "Avançar 10 segundos", false),
             ("next", "›", "Reproduzir o próximo arquivo da lista", false),
             ("stop", "■", "Parar a reprodução", false),
@@ -1799,8 +1786,8 @@ impl App {
 
                         for (r, box_r, sym) in [
                             (&r_add, add_rect, "+"),
-                            (&r_clr, clr_rect, "X"),
-                            (&r_close, close_rect, "✕"),
+                            (&r_clr, clr_rect, "trash"),
+                            (&r_close, close_rect, "close"),
                         ] {
                             if r.hovered() {
                                 ui.painter().rect_filled(
@@ -1809,13 +1796,7 @@ impl App {
                                     chrome(ctx, Color32::from_rgb(0x3a, 0x3a, 0x3a)),
                                 );
                             }
-                            ui.painter().text(
-                                box_r.center(),
-                                Align2::CENTER_CENTER,
-                                sym,
-                                FontId::proportional(13.0),
-                                chrome(ctx, Color32::WHITE),
-                            );
+                            draw_icon(ui.painter(),box_r.center(),sym,chrome(ctx,Color32::WHITE));
                         }
                         if r_add.clicked() {
                             add_clicked = true;
@@ -2788,8 +2769,12 @@ fn toolbar_button(ctx: &Context, painter: &egui::Painter, id: &'static str, rect
         painter.rect_filled(rect, 6.0, fill);
     }
     let color = if selected { Color32::WHITE } else { chrome(ctx,Color32::from_rgb(230,236,244)) };
-    painter.text(rect.center(),Align2::CENTER_CENTER,label,
-        FontId::proportional(if id == "play" { 19.0 } else { 12.5 }),color);
+    match id {
+        "play" => draw_icon(painter,rect.center(),label,color),
+        "prev"|"next"|"stop"|"fullscreen" => draw_icon(painter,rect.center(),id,color),
+        "mute" => draw_icon(painter,rect.center(),if label=="Mudo" {"muted"} else {"sound"},color),
+        _ => { painter.text(rect.center(),Align2::CENTER_CENTER,label,FontId::proportional(12.5),color); }
+    }
     if hover { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
     if enabled {
         let clicked = resp.on_hover_text(tip).clicked();
@@ -2827,4 +2812,35 @@ fn interact_rect(ctx: &Context, id: Id, rect: Rect, sense: Sense) -> egui::Respo
         .fixed_pos(rect.min)
         .show(ctx, |ui| ui.allocate_exact_size(rect.size(), sense).1)
         .inner
+}
+
+// Small native strokes keep control symbols independent of installed fonts.
+fn draw_icon(p:&egui::Painter, center:Pos2, name:&str, color:Color32) {
+    let at=|x,y|center+Vec2::new(x,y);
+    let line=|x,y,a,b|{p.line_segment([at(x,y),at(a,b)],Stroke::new(1.6,color));};
+    let fill=|x,y,w,h|{p.rect_filled(Rect::from_min_size(at(x,y),Vec2::new(w,h)),1.,color);};
+    let tri=|x,y,w,h|{p.add(egui::Shape::convex_polygon(vec![at(x,y-h),at(x+w,y),at(x,y+h)],color,Stroke::NONE));};
+    match name {
+        "menu"=>for y in [-5.,0.,5.] {line(-7.,y,7.,y);},
+        "list"=>{for y in [-5.,0.,5.] {line(-7.,y,if y<0.{6.}else{0.},y);}tri(3.,3.,5.,4.);}
+        "min"=>line(-6.,4.,6.,4.),
+        "max"|"restore"=>{
+            let a=if name=="max"{6.}else{3.};
+            line(-6.,-a,a,-a);line(a,-a,a,6.);line(a,6.,-6.,6.);line(-6.,6.,-6.,-a);
+            if name=="restore"{line(-3.,-6.,6.,-6.);line(6.,-6.,6.,3.);}
+        }
+        "close"=>{line(-5.,-5.,5.,5.);line(-5.,5.,5.,-5.);}
+        "+"=>{line(-6.,0.,6.,0.);line(0.,-6.,0.,6.);}
+        "trash"=>{line(-6.,-4.,6.,-4.);line(-2.,-6.,2.,-6.);line(-4.,-2.,-3.,6.);line(4.,-2.,3.,6.);line(-3.,6.,3.,6.);}
+        "play"=>tri(-5.,0.,13.,8.),
+        "pause"=>{fill(-6.,-7.,4.,14.);fill(2.,-7.,4.,14.);}
+        "stop"=>fill(-5.,-5.,10.,10.),
+        "prev"|"next"=>{let d=if name=="next"{1.}else{-1.};tri(-5.*d,0.,9.*d,6.);line(6.*d,-6.,6.*d,6.);}
+        "fullscreen"=>for x in [-7.,7.] {for y in [-6.,6.] {line(x,y,x*0.4,y);line(x,y,x,y*0.3);}},
+        "sound"|"muted"=>{fill(-8.,-3.,5.,6.);tri(-1.,0.,-7.,7.);
+            if name=="muted"{line(3.,-3.,9.,3.);line(3.,3.,9.,-3.);}
+            else {for x in [3.,6.] {line(x,-x,x+2.,0.);line(x+2.,0.,x,x);}}
+        }
+        _=>{}
+    }
 }
