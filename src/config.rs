@@ -269,7 +269,7 @@ impl Default for VideoSettings {
             dynamic_hdr: false,
             hwdec: "auto".to_string(),
             vo: "gpu-next".to_string(),
-            gpu_api: "auto".to_string(),
+            gpu_api: "opengl".to_string(),
             gpu_context: "auto".to_string(),
             interpolation: false,
             interpolation_threshold: 0.0001,

@@ -236,11 +236,22 @@ impl MpvPlayer {
         if native_vulkan {
             // The public libmpv render API cannot render into caller-owned VkImages.
             // Let mpv own its native window and Vulkan device instead.
-            for (key, value) in [("vo", "gpu-next"), ("gpu-api", "vulkan"),
+            for (key, value) in [("vo", "gpu-next,gpu"), ("gpu-api", "vulkan"),
                 ("gpu-context", "auto"), ("gpu-sw", if allow_software { "yes" } else { "no" }),
                 ("input-vo-keyboard", "yes"), ("input-default-bindings", "yes")] {
                 player.try_set_option_str(key, value)
                     .map_err(|err| format!("Vulkan: {key}={value}: {err}; restart with --opengl"))?;
+            }
+            // Newer mpv versions accept an ordered graphics API list; retain
+            // Vulkan-only for older builds instead of silently choosing a backend.
+            if let Err(err) = player.try_set_option_str("gpu-api", "vulkan,opengl") {
+                warn!("Ordered GPU API fallback not supported by this libmpv: {err}");
+            }
+            for (key, value) in [("vulkan-async-transfer", "yes"), ("vulkan-async-compute", "yes"),
+                ("vulkan-queue-count", "1"), ("swapchain-depth", "2")] {
+                if let Err(err) = player.try_set_option_str(key, value) {
+                    warn!("Optional Vulkan tuning {key}: {err}");
+                }
             }
         } else {
             player.set_option_str("vo", "libmpv");
