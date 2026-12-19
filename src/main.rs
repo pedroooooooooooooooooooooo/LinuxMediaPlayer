@@ -101,6 +101,27 @@ fn collect_initial_media(args: &Args) -> Vec<String> {
     items
 }
 
+/// Enumerate Vulkan adapters using the actual graphics library. No vulkaninfo
+/// command or bundled driver is required. CPU adapters are opt-in for tests.
+fn vulkan_adapter_available(allow_software: bool) -> bool {
+    use eframe::wgpu;
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let loader = libc::dlopen(c"libvulkan.so.1".as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+        if loader.is_null() { return false; }
+        libc::dlclose(loader);
+    }
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..Default::default()
+    });
+    instance.enumerate_adapters(wgpu::Backends::VULKAN).iter().any(|adapter| {
+        let info = adapter.get_info();
+        info.backend == wgpu::Backend::Vulkan &&
+            (allow_software || !matches!(info.device_type, wgpu::DeviceType::Cpu | wgpu::DeviceType::Other))
+    })
+}
+
 fn main() -> eframe::Result<()> {
     let args = Args::parse();
 
@@ -111,13 +132,25 @@ fn main() -> eframe::Result<()> {
     // Load settings
     let settings = Settings::load().unwrap_or_else(|err| { tracing::warn!("Configuração inválida: {err}"); Settings::default() });
 
-    let vulkan = args.vulkan || (!args.opengl && settings.video.gpu_api == "vulkan");
+    let requested = args.vulkan || (!args.opengl && matches!(settings.video.gpu_api.as_str(), "vulkan" | "auto"));
     let allow_software = args.vulkan_software;
-
-    // Create MPV player
-    let mpv_player = Arc::new(
-        match MpvPlayer::new_with_renderer(settings.clone(), vulkan, allow_software) { Ok(player) => player, Err(err) => { tracing::error!("Failed to initialize libmpv: {err}"); std::process::exit(1); } },
-    );
+    let mut vulkan = requested && vulkan_adapter_available(allow_software);
+    if requested && !vulkan {
+        tracing::warn!("Vulkan adapter unavailable; falling back to embedded OpenGL");
+    }
+    let result = MpvPlayer::new_with_renderer(settings.clone(), vulkan, allow_software);
+    let mpv_player = Arc::new(match result {
+        Ok(player) => player,
+        Err(err) if vulkan => {
+            tracing::warn!("Vulkan initialization failed: {err}; falling back to embedded OpenGL");
+            vulkan = false;
+            match MpvPlayer::new_with_renderer(settings.clone(), false, false) {
+                Ok(player) => player,
+                Err(err) => { tracing::error!("OpenGL fallback failed: {err}"); std::process::exit(1); }
+            }
+        }
+        Err(err) => { tracing::error!("Failed to initialize libmpv: {err}"); std::process::exit(1); }
+    });
     mpv_player.apply_settings(&settings);
 
     let initial_media = collect_initial_media(&args);

@@ -366,3 +366,7 @@ O seletor de decodificação permite `vulkan` e `vulkan-copy`, além de VAAPI,
 NVDEC e automático. Vulkan Video exige GPU, driver e codec compatíveis.
 Para voltar à interface OpenGL integrada, inicie com `--opengl`.
 Veja [o plano técnico e os testes](docs/VULKAN.md).
+
+## Vulkan experimental — fase 2
+
+Auto/Vulkan sondam adaptadores Vulkan reais via wgpu e rejeitam renderização por CPU (exceto --vulkan-software). Com loader/GPU ausente ou falha de inicialização do libmpv, retorna ao OpenGL integrado. MPV tenta gpu-next, depois gpu; versões recentes aceitam gpu-api=vulkan,opengl. A lista é tentada condicionalmente, e versões antigas mantêm Vulkan. O seletor é persistente e requer reinício. O modo nativo ainda utiliza duas janelas. Falhas após a inicialização do dispositivo/swapchain, troca ao vivo de contexto e preservação integral da playlist em reinício são trabalho pendente.

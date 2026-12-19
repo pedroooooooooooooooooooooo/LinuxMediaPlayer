@@ -2262,15 +2262,16 @@ impl App {
                         });
                         ui.horizontal(|ui| {
                             ui.label("Renderizador (reinicie):");
-                            let current = if settings.video.gpu_api == "vulkan" { "Vulkan experimental" } else { "OpenGL integrado" };
+                            let current = match settings.video.gpu_api.as_str() { "vulkan" => "Vulkan experimental", "auto" => "Automático", _ => "OpenGL integrado" };
                             egui::ComboBox::from_id_salt("renderer_next_start")
                                 .selected_text(current)
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut settings.video.gpu_api, "opengl".to_owned(), "OpenGL integrado");
-                                    ui.selectable_value(&mut settings.video.gpu_api, "vulkan".to_owned(), "Vulkan experimental (duas janelas)");
+                                    ui.selectable_value(&mut settings.video.gpu_api, "auto".to_owned(), "Automático").on_hover_text("Tenta Vulkan em GPU compatível e usa OpenGL se a inicialização falhar.");
+                                    ui.selectable_value(&mut settings.video.gpu_api, "opengl".to_owned(), "OpenGL integrado").on_hover_text("Renderizador integrado estável.");
+                                    ui.selectable_value(&mut settings.video.gpu_api, "vulkan".to_owned(), "Vulkan experimental (duas janelas)").on_hover_text("Tenta Vulkan para a interface e janela de vídeo nativa.");
                                 });
                         });
-                        ui.small("Se Vulkan não iniciar, execute com --opengl. Vulkan Video depende dos codecs e drivers disponíveis.");
+                        ui.small("O backend escolhido será usado na próxima abertura. Vulkan Video depende da GPU, do driver e do codec.");
                         ui.small("Ajuste HDR → SDR pelo botão Modo Filme na barra de reprodução.");
                         ui.small("Sem filtros de ampliação, nitidez ou interpolação.");
                         ui.separator();
