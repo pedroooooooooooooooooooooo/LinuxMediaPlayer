@@ -16,7 +16,7 @@ const COMMON: &[(&str, &str)] = &[
     ("sigmoid-upscaling", "no"),
     ("linear-downscaling", "no"),
     ("linear-upscaling", "no"),
-    ("dither-temporal", "no"),
+    ("temporal-dither", "no"),
     ("icc-profile-auto", "no"),
     ("hdr-compute-peak", "no"),
     ("target-peak", "auto"),

@@ -51,6 +51,8 @@ pub struct MediaInfo {
     pub primaries: String,
     pub dropped_frames: i64,
     pub decoder_drops: i64,
+    pub waiting_for_cache: bool,
+    pub cache_percent: Option<i64>,
     pub avsync: Option<f64>,
     pub vo_active: String,
     pub track_list: Vec<TrackInfo>,
@@ -125,6 +127,8 @@ impl Default for MediaInfo {
             primaries: String::new(),
             dropped_frames: 0,
             decoder_drops: 0,
+            waiting_for_cache: false,
+            cache_percent: None,
             avsync: None,
             vo_active: String::new(),
             track_list: Vec::new(),
@@ -311,6 +315,8 @@ impl MpvPlayer {
         player.observe_property("frame-drop-count", MPV_FORMAT_INT64, 20);
         player.observe_property("decoder-frame-drop-count", MPV_FORMAT_INT64, 21);
         player.observe_property("avsync", MPV_FORMAT_DOUBLE, 22);
+        player.observe_property("paused-for-cache", MPV_FORMAT_FLAG, 23);
+        player.observe_property("cache-buffering-state", MPV_FORMAT_INT64, 24);
 
         info!("libmpv initialized successfully (embedded vo=libmpv)");
         Ok(player)
@@ -509,6 +515,8 @@ impl MpvPlayer {
                         media.dropped_frames = 0;
                         media.decoder_drops = 0;
                         media.avsync = None;
+                        media.waiting_for_cache = false;
+                        media.cache_percent = None;
                         drop(media);
                         *self.state.lock().unwrap() = PlaybackState::Playing;
                         events.push(PlayerEvent::StartFile);
@@ -606,6 +614,8 @@ impl MpvPlayer {
                 "video-params/primaries" => info.primaries.clear(),
                 "frame-drop-count" => info.dropped_frames = 0,
                 "decoder-frame-drop-count" => info.decoder_drops = 0,
+                "paused-for-cache" => info.waiting_for_cache = false,
+                "cache-buffering-state" => info.cache_percent = None,
                 "avsync" => info.avsync = None,
                 _ => {}
             }
@@ -679,6 +689,12 @@ impl MpvPlayer {
             }
             "decoder-frame-drop-count" if prop.format == MPV_FORMAT_INT64 => {
                 info.decoder_drops = unsafe { *(prop.data as *const i64) };
+            }
+            "paused-for-cache" if prop.format == MPV_FORMAT_FLAG => {
+                info.waiting_for_cache = unsafe { *(prop.data as *const c_int) } != 0;
+            }
+            "cache-buffering-state" if prop.format == MPV_FORMAT_INT64 => {
+                info.cache_percent = Some(unsafe { *(prop.data as *const i64) }.clamp(0, 100));
             }
             "avsync" if prop.format == MPV_FORMAT_DOUBLE => {
                 let v = unsafe { *(prop.data as *const f64) };

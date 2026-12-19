@@ -31,6 +31,9 @@ for media in video.mp4 audio.wav; do
     XDG_CONFIG_HOME="$WORK/config" LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=debug \
         timeout 12s xvfb-run -a "$BIN" "$WORK/$media" > "$WORK/$media.log" 2>&1 || rc=$?
     cat "$WORK/$media.log"
+    if grep -E '(mpv_set_option_string|set_property_str)\((sub-margin-[xy]|sub-ass-shaper|temporal-dither|hr-seek)=' "$WORK/$media.log" | grep -E 'skipped|failed'; then
+        echo "Rejected playback setting" >&2; exit 1
+    fi
     # Application must remain running until timeout, not terminate/crash early.
     [[ "$rc" == 124 ]] || { echo "Unexpected exit status $rc" >&2; exit 1; }
     grep -q 'mpv.conf: accepted hwdec=no' "$WORK/$media.log"

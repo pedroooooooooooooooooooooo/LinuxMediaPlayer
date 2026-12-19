@@ -162,9 +162,12 @@ impl Settings {
         args.push(format!("--sub-shadow-offset={}", self.subtitle.sub_shadow_offset));
         args.push(format!("--sub-shadow-color={}", self.subtitle.sub_shadow_color));
         args.push(format!("--sub-spacing={}", self.subtitle.sub_spacing));
-        args.push(format!("--sub-line-spacing={}", self.subtitle.sub_line_spacing));
-        args.push(format!("--sub-margin-v={}", self.subtitle.sub_margin_v));
-        args.push(format!("--sub-margin-h={}", self.subtitle.sub_margin_h));
+        // Older libmpv releases lack this option. Leave the default untouched.
+        if self.subtitle.sub_line_spacing != 1.0 {
+            args.push(format!("--sub-line-spacing={}", self.subtitle.sub_line_spacing));
+        }
+        args.push(format!("--sub-margin-y={}", self.subtitle.sub_margin_v));
+        args.push(format!("--sub-margin-x={}", self.subtitle.sub_margin_h));
         args.push(format!("--sub-align-x={}", match self.subtitle.sub_alignment { 1 | 4 | 7 => "left", 3 | 6 | 9 => "right", _ => "center" }));
         args.push(format!("--sub-align-y={}", match self.subtitle.sub_alignment { 1..=3 => "bottom", 4..=6 => "center", _ => "top" }));
         args.push(format!("--sub-blur={}", self.subtitle.sub_blur));
@@ -172,10 +175,10 @@ impl Settings {
         args.push(format!("--sub-italic={}", if self.subtitle.sub_italic { "yes" } else { "no" }));
         args.push(format!("--sub-scale-by-window={}", if self.subtitle.sub_scale_by_window { "yes" } else { "no" }));
         args.push(format!("--sub-scale-with-window={}", if self.subtitle.sub_scale_with_window { "yes" } else { "no" }));
-        args.push(format!("--ass-shaper={}", self.subtitle.sub_ass_shaper));
+        args.push(format!("--sub-ass-shaper={}", self.subtitle.sub_ass_shaper));
 
         if !self.subtitle.sub_ass_force_style.is_empty() {
-            args.push(format!("--ass-force-style={}", self.subtitle.sub_ass_force_style));
+            args.push(format!("--sub-ass-force-style={}", self.subtitle.sub_ass_force_style));
         }
 
         // Playback
@@ -183,7 +186,12 @@ impl Settings {
         args.push(format!("--loop-playlist={}", if self.playback.loop_playlist { "inf" } else { "no" }));
         args.push(format!("--shuffle={}", if self.playback.shuffle { "yes" } else { "no" }));
         args.push(format!("--speed={}", self.playback.speed));
-        args.push(format!("--hr-seek={}", self.playback.hr_seek));
+        // Old profiles used "auto" and "always", which mpv rejects.
+        match self.playback.hr_seek.as_str() {
+            "always" | "yes" => args.push("--hr-seek=yes".into()),
+            "absolute" | "no" => args.push(format!("--hr-seek={}", self.playback.hr_seek)),
+            _ => {} // Follow this libmpv version's default.
+        }
         args.push(format!("--stop-screensaver={}", if self.playback.stop_screensaver { "yes" } else { "no" }));
 
         // Advanced
@@ -594,6 +602,17 @@ pub fn create_shared_settings() -> SharedSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_settings_generate_supported_arguments() {
+        let mut s = Settings::default();
+        let args = s.mpv_args();
+        for key in ["--sub-margin-x=", "--sub-margin-y=", "--sub-ass-shaper="] {
+            assert!(args.iter().any(|a| a.starts_with(key)));
+        }
+        assert!(!args.iter().any(|a| a.starts_with("--hr-seek=")));
+        s.playback.hr_seek = "always".into();
+        assert!(s.mpv_args().contains(&"--hr-seek=yes".to_string()));
+    }
 
     #[test]
     fn missing_settings_use_defaults() {
