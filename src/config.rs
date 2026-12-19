@@ -225,6 +225,7 @@ impl Settings {
 pub struct VideoSettings {
     /// Lightweight fixed HDR-to-SDR conversion (user can disable this mode).
     pub film_mode: bool,
+    pub adaptive: bool,
     pub fsr_enabled: bool,
     pub fsr_path: String,
     pub dynamic_hdr: bool,
@@ -272,6 +273,7 @@ impl Default for VideoSettings {
     fn default() -> Self {
         Self {
             film_mode: true,
+            adaptive: false,
             fsr_enabled: false,
             fsr_path: String::new(),
             dynamic_hdr: false,
