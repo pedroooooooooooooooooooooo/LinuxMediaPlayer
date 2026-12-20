@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Exercise the real native controls on the smallest supported window.
 set -euo pipefail
+# Xvfb-only regression harness. Production rejects software rendering.
+export KPLAYER_TEST_SOFTWARE=1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$(realpath "${1:-$ROOT/target/release/linux-media-player}")"
 test -x "$BIN"

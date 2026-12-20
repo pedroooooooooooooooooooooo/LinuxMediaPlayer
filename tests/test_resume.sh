@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Xvfb-only regression harness. Production rejects software rendering.
+export KPLAYER_TEST_SOFTWARE=1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$(realpath "${1:-$ROOT/target/release/linux-media-player}")"
 WORK="$(mktemp -d)"; trap 'rm -rf -- "$WORK"' EXIT

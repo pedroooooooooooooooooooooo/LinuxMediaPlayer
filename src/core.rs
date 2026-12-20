@@ -283,6 +283,14 @@ impl MpvPlayer {
             Err(err) => warn!("Unable to read mpv.conf: {err}"),
         }
 
+        if crate::gpu_guard::strict() {
+            let local=crate::mpv_config::load_overrides().unwrap_or_default();
+            let requested=local.get("hwdec").unwrap_or(&settings.video.hwdec);
+            player.try_set_option_str("hwdec",crate::gpu_guard::method(requested))?;
+            player.try_set_option_str("hwdec-software-fallback","no")
+                .or_else(|_|player.try_set_option_str("vd-lavc-software-fallback","no"))?;
+            info!("GPU_ONLY_POLICY_ENABLED");
+        }
         let init_rc = unsafe { mpv_initialize(raw_handle) };
         if init_rc < 0 {
             return Err(format!("mpv_initialize failed: {}", mpv_err_str(init_rc)).into());
@@ -814,6 +822,9 @@ impl MpvPlayer {
     }
 
     pub(crate) fn apply_config_value(&self, name: &str, value: &str) -> Result<(), String> {
+        if name=="hwdec" && crate::gpu_guard::strict() && crate::gpu_guard::method(value)!=value {
+            return Err("Este modo exige decodificação por GPU.".into());
+        }
         let name = CString::new(format!("options/{name}")).map_err(|err| err.to_string())?;
         let value = CString::new(value).map_err(|err| err.to_string())?;
         let guard = self.handle.lock().unwrap();
@@ -1114,6 +1125,10 @@ impl MpvPlayer {
         for arg in settings.mpv_args() {
             if let Some((key, value)) = arg.strip_prefix("--").and_then(|s| s.split_once('=')) {
                 if matches!(key, "vo" | "gpu-api" | "gpu-context" | "shuffle" | "loop-file" | "loop-playlist" | "speed") {
+                    continue;
+                }
+                if key=="hwdec" && crate::gpu_guard::strict() {
+                    if !overrides.contains_key(key) {self.set_property_str(key, crate::gpu_guard::method(value));}
                     continue;
                 }
                 if crate::video_policy::manages(key) {

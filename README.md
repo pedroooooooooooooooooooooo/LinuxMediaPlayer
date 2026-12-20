@@ -26,6 +26,14 @@ flatpak run org.linuxmediaplayer.Player
 
 O Flatpak requer os runtimes correspondentes. O identificador antigo foi mantido para preservar instalações anteriores.
 
+## GPU obrigatória desde a versão 1.5.0
+
+O aplicativo rejeita renderizadores OpenGL por software conhecidos e exige confirmação do decodificador de vídeo por hardware. Uma preferência antiga de CPU passa a Automático. Em **CPU/GPU**, confira separadamente o nome OpenGL e o método em uso. VAAPI com cópia ainda decodifica na GPU, com transferência para a RAM.
+
+Vídeos incompatíveis, imagens e capas sem decodificador de hardware podem ficar indisponíveis. Miniaturas externas por FFmpeg ficam desativadas. A CPU continua responsável por tarefas como áudio, demultiplexação e interface. A verificação pode levar um instante e o mpv pode sondar decodificadores antes da confirmação.
+
+Os testes com Xvfb usam uma exceção explícita para regressões em software e outro teste exige a recusa do renderizador por software em produção.
+
 ## Primeiro filme
 
 1. Arraste um vídeo para a janela ou pressione **Ctrl+O**.
@@ -73,7 +81,7 @@ Na lista, a **lixeira** interrompe a reprodução e limpa a fila sem excluir arq
 | Filme engasga | Abra Ctrl+P e observe os quadros perdidos. Confira o decodificador em CPU/GPU. |
 | Tela mostra Carregando | Verifique a rede e os ajustes de cache antes de mudar o decodificador. |
 | GPU indisponível | Confirme suporte ao codec e ao perfil. Teste Automático ou uma opção com cópia. |
-| Miniaturas ausentes | Confira se estão habilitadas e se o FFmpeg está acessível. Em 4K, pause antes de testar. |
+
 
 Em **Ferramentas → Configurações do MPV**, use a busca e clique em **Salvar e aplicar**. Algumas alterações exigem reabrir a mídia.
 

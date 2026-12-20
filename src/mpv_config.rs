@@ -352,6 +352,7 @@ impl Editor {
                                     Kind::Choices(choices) => choices,
                                 };
                                 for &choice in choices {
+                                    if option.key=="hwdec" && choice=="no" && crate::gpu_guard::strict() {continue;}
                                     ui.selectable_value(&mut value, Some(choice.to_owned()), choice_label(choice)).on_hover_text(&tip);
                                 }
                             }).response.on_hover_text(&tip);
