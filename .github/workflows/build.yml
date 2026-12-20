@@ -47,6 +47,15 @@ jobs:
       - name: Build release for playback smoke test
         run: cargo build --release --features "wayland,x11"
 
+      - name: Check production rejects software OpenGL
+        run: |
+          rc=0
+          LIBGL_ALWAYS_SOFTWARE=1 timeout 15s xvfb-run -a target/release/linux-media-player >gpu-guard.log 2>&1 || rc=$?
+          cat gpu-guard.log
+          test "$rc" -ne 0 && test "$rc" -ne 124
+          grep -q GPU_ONLY_POLICY_ENABLED gpu-guard.log
+          grep -q GPU_ONLY_RENDERER_REJECTED gpu-guard.log
+
       - name: Playback smoke test (Xvfb / software OpenGL)
         run: bash tests/smoke_playback.sh
 

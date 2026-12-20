@@ -139,6 +139,13 @@ fn main() -> eframe::Result<()> {
         "K Player",
         native_options,
         Box::new(move |cc| {
+            use eframe::glow::{self, HasContext};
+            let renderer=cc.gl.as_ref().map(|gl|unsafe{gl.get_parameter_string(glow::RENDERER)}).unwrap_or_default();
+            tracing::info!("OpenGL renderer: {renderer}");
+            if linux_media_player::gpu_guard::strict() && !linux_media_player::gpu_guard::usable_renderer(&renderer) {
+                tracing::error!("GPU_ONLY_RENDERER_REJECTED: {renderer}");
+                return Err(format!("K Player exige OpenGL acelerado por GPU. Renderizador recusado: {renderer}").into());
+            }
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             setup_fonts(&cc.egui_ctx);
             apply_dark_theme(&cc.egui_ctx);

@@ -2,6 +2,8 @@
 # Run with a real Rust release build and Xvfb/FFmpeg/Mesa installed.
 # This is a software-rendered smoke test, not a GPU/HDR/visual validation.
 set -euo pipefail
+# Xvfb-only regression harness. Production rejects software rendering.
+export KPLAYER_TEST_SOFTWARE=1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${1:-$ROOT/target/release/linux-media-player}"
 BIN="$(realpath "$BIN")"

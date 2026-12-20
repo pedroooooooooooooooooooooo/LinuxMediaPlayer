@@ -16,3 +16,5 @@ pub mod profile;
 pub mod thumbnail;
 
 mod adaptive;
+
+pub mod gpu_guard;
