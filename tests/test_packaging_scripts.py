@@ -82,6 +82,25 @@ class PackagingScripts(unittest.TestCase):
         package = next(out.glob("*.AppImage"))
         self.assertEqual(package.read_text(), "MOCK PACKAGE")
 
+    def test_va_loader_selection(self):
+        self.run_script("build_appimage.sh")
+        root = self.project / "target/AppDir"
+        (root / "usr/lib/va-fallback/libva.so.2").touch()
+        launcher = root / "AppRun"
+        launcher.write_text(launcher.read_text().replace('LD_TRACE_LOADED_OBJECTS=1', 'SIMULATE_TRACE=1'))
+        binary = root / "usr/bin/linux-media-player"
+        binary.write_text("""#!/bin/bash
+if [[ -n "$SIMULATE_TRACE" ]]; then echo "$MOCK_TRACE"; exit 0; fi
+echo "$KPLAYER_VA_STACK|$LIBVA_DRIVERS_PATH|$LD_LIBRARY_PATH"
+""")
+        for trace, stack in [("libva.so.2 => /lib64/libva.so.2", "system"),
+                             ("libva.so.2 => not found", "bundled"),
+                             ("libva.so.2 => /lib64/libva.so.2\\nlibva-x11.so.2 => not found", "bundled")]:
+            env = dict(self.env, MOCK_TRACE=trace, LIBVA_DRIVERS_PATH="/custom/dri")
+            result = subprocess.check_output([str(root / "AppRun")], env=env, text=True)
+            self.assertTrue(result.startswith(stack + "|/custom/dri|"), result)
+            self.assertEqual("va-fallback" in result, stack == "bundled")
+
     def test_appimage_missing_lib_fails(self):
         self.mock("ldd", "echo 'libmpv.so => not found'")
         p = self.run_script("build_appimage.sh", success=False)

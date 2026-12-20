@@ -76,11 +76,42 @@ for lib in "$APPDIR/usr/lib/"*.so*; do
     copy_deps "$lib"
 done
 
+# Keep the Ubuntu VA stack as a fallback, separate from the host's Mesa driver.
+mkdir -p "$APPDIR/usr/lib/va-fallback"
+for lib in "$APPDIR"/usr/lib/libva{,-drm,-x11,-wayland}.so.2; do
+    if [[ -f "$lib" ]]; then mv "$lib" "$APPDIR/usr/lib/va-fallback/"; fi
+done
+
 # 4. Create AppRun
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Use the host loader and its distro-specific driver paths when all required
+# VA libraries resolve. Otherwise keep the bundled set together.
+libs="$HERE/usr/lib"
+fallback="$libs/va-fallback"
+export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export KPLAYER_VA_STACK=system
+if [[ -f "$fallback/libva.so.2" ]]; then
+    # The dynamic loader lists dependencies without executing the player.
+    resolved="$(LD_TRACE_LOADED_OBJECTS=1 "$HERE/usr/bin/linux-media-player" 2>/dev/null)" || resolved=""
+    if [[ "$resolved" != *"libva.so.2 => /"* || "$resolved" == *"not found"* ]]; then
+        export KPLAYER_VA_STACK=bundled
+        export LD_LIBRARY_PATH="$fallback:$LD_LIBRARY_PATH"
+        if [[ -z "${LIBVA_DRIVERS_PATH:-}" ]]; then
+            case "$(uname -m)" in
+                x86_64) multi=x86_64-linux-gnu ;;
+                aarch64) multi=aarch64-linux-gnu ;;
+                *) multi=unknown ;;
+            esac
+            paths=""
+            for dir in /usr/lib64/dri-nonfree /usr/lib64/dri-freeworld /usr/lib64/dri "/usr/lib/$multi/dri" /usr/lib/dri /usr/local/lib/dri; do
+                if [[ -d "$dir" ]]; then paths="${paths:+$paths:}$dir"; fi
+            done
+            if [[ -n "$paths" ]]; then export LIBVA_DRIVERS_PATH="$paths"; fi
+        fi
+    fi
+fi
 export LC_NUMERIC=C
 exec "${HERE}/usr/bin/linux-media-player" "$@"
 EOF

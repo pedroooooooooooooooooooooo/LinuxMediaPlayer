@@ -292,6 +292,10 @@ impl MpvPlayer {
             if let Some(value) = player.config_value(key) { info!("Video policy: {key}={value}"); }
         }
 
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            unsafe { mpv_request_log_messages(raw_handle, c"v".as_ptr()); }
+        }
+
         // Observe properties for reactive UI updates
         player.observe_property("pause", MPV_FORMAT_FLAG, 1);
         player.observe_property("time-pos", MPV_FORMAT_DOUBLE, 2);

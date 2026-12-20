@@ -112,6 +112,7 @@ pub type mpv_render_update_fn = Option<unsafe extern "C" fn(cb_ctx: *mut c_void)
 
 extern "C" {
     pub fn mpv_create() -> *mut mpv_handle;
+    pub fn mpv_request_log_messages(ctx: *mut mpv_handle, level: *const c_char) -> c_int;
     pub fn mpv_initialize(ctx: *mut mpv_handle) -> c_int;
     pub fn mpv_terminate_destroy(ctx: *mut mpv_handle);
     pub fn mpv_error_string(error: c_int) -> *const c_char;
