@@ -558,6 +558,11 @@ impl App {
     fn diagnostic_text(&self)->String{
         let info=self.mpv.media_info();
         let mut text=format!("K Player - diagnóstico\nResolução: {}x{}\nVídeo: {}\nÁudio: {}\nHWDec: {}\nQuadros perdidos: {} / {}\n",info.width,info.height,info.video_codec,info.audio_codec,info.hwdec_active,info.dropped_frames,info.decoder_drops);
+        let hw=self.mpv.get_hwdec_info();
+        text.push_str(&format!("Decodificação solicitada: {}\nDecodificação efetiva: {}\nSaída de vídeo: {}\nBibliotecas VA-API: {}\nDispositivo de renderização visível: {}\n",
+            hw.requested,crate::core::decoder_status(&hw.active),hw.vo,
+            std::env::var("KPLAYER_VA_STACK").unwrap_or_else(|_|"sistema ou runtime".into()),
+            std::fs::read_dir("/dev/dri").into_iter().flatten().flatten().any(|e|e.file_name().to_string_lossy().starts_with("renderD"))));
         for (name,value) in self.mpv.technical_details(){text.push_str(&format!("{name}: {value}\n"));}
         for err in &self.playback_errors{text.push_str(&format!("Erro: {err}\n"));}
         text

@@ -71,6 +71,11 @@ jobs:
           chmod +x scripts/build_appimage.sh
           ./scripts/build_appimage.sh
 
+      - name: Verify packaged loader and software playback
+        run: |
+          target/AppDir/AppRun --version
+          bash tests/smoke_playback.sh target/AppDir/AppRun
+
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
         with:

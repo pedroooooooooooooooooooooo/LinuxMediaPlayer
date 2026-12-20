@@ -82,3 +82,9 @@ Os arquivos `settings.json` e `mpv.conf` ficam em `$XDG_CONFIG_HOME/linux-media-
 Para [relatar um problema](https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/issues), informe versão, distribuição, GPU, Wayland ou X11, pacote e passos para reproduzir. Revise o diagnóstico exportado em Ferramentas e remova caminhos e endereços privados antes de publicar.
 
 [Licença](LICENSE) · [Código-fonte](src/) · [Testes automatizados](https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/actions)
+
+### Diagnóstico VA-API no AppImage
+
+O AppImage procura primeiro as bibliotecas VA-API do sistema. Quando faltam dependências, usa o conjunto incluído e busca drivers também nos diretórios do Fedora Freeworld. Não força um fabricante. Um LIBVA_DRIVERS_PATH definido pelo usuário tem prioridade.
+
+Para investigar, abra um vídeo e consulte **CPU/GPU → Em uso**. Exporte o diagnóstico em Ferramentas. Para logs detalhados use `./KPlayer-x86_64.AppImage --log-level debug "filme.mkv" > kplayer.log 2>&1`. Remova dados pessoais antes de compartilhar. A renderização OpenGL e a decodificação de vídeo são independentes.
