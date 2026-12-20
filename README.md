@@ -26,11 +26,11 @@ flatpak run org.linuxmediaplayer.Player
 
 O Flatpak requer os runtimes correspondentes. O identificador antigo foi mantido para preservar instalações anteriores.
 
-## GPU obrigatória desde a versão 1.5.0
+## GPU preferencial e compatibilidade automática
 
-O aplicativo rejeita renderizadores OpenGL por software conhecidos e exige confirmação do decodificador de vídeo por hardware. Uma preferência antiga de CPU passa a Automático. Em **CPU/GPU**, confira separadamente o nome OpenGL e o método em uso. VAAPI com cópia ainda decodifica na GPU, com transferência para a RAM.
+A partir da versão 1.5.1, o mpv tenta usar o decodificador por hardware. Se a GPU ou o driver não aceitar o formato ou o perfil do vídeo, ou se a decodificação falhar, o mpv pode usar software para aquele vídeo. O próximo arquivo mantém a preferência por GPU.
 
-Vídeos incompatíveis, imagens e capas sem decodificador de hardware podem ficar indisponíveis. Miniaturas externas por FFmpeg ficam desativadas. A CPU continua responsável por tarefas como áudio, demultiplexação e interface. A verificação pode levar um instante e o mpv pode sondar decodificadores antes da confirmação.
+Em **CPU/GPU**, confira o método em uso e o renderizador OpenGL separadamente. O desenho da imagem continua exigindo aceleração gráfica. Miniaturas externas permanecem desativadas.
 
 Os testes com Xvfb usam uma exceção explícita para regressões em software e outro teste exige a recusa do renderizador por software em produção.
 

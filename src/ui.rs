@@ -206,7 +206,7 @@ pub struct App {
     playlist_query: String,
     ab_a: Option<f64>,
     ab_b: Option<f64>,
-    gpu_wait: Option<Instant>,
+
     gl_renderer: String,
     monitor: crate::adaptive::Monitor,
     hardware: Option<crate::adaptive::Hardware>,
@@ -283,7 +283,7 @@ impl App {
             resume_saved: Instant::now(),
             playlist_query: String::new(),
             ab_a: None, ab_b: None,
-            gpu_wait: None,
+
             gl_renderer: cc.gl.as_ref().map(|gl|unsafe{gl.get_parameter_string(glow::RENDERER)}).unwrap_or_default(),
             monitor: Default::default(),
             hardware: None,
@@ -578,7 +578,6 @@ impl App {
                 PlayerEvent::StartFile => {
                     self.gl_state.lock().unwrap().ready = false;
                     self.playing = true;
-                    self.gpu_wait=None;
                     self.flash_osd("▶ Reproduzindo");
                 }
                 PlayerEvent::EndFile { eof, error } => {
@@ -813,18 +812,6 @@ impl App {
     fn draw(&mut self, ctx: &Context) {
         self.poll_dialog_results();
         let info=self.update_from_mpv(ctx);
-        if crate::gpu_guard::strict() && self.current_media.is_some() &&
-            (info.width>0 || info.track_list.iter().any(|t|t.track_type=="video" && t.selected))
-            && !crate::gpu_guard::hardware(&info.hwdec_active) && !info.waiting_for_cache {
-            let since=self.gpu_wait.get_or_insert_with(Instant::now);
-            if since.elapsed()>=Duration::from_millis(1200) {
-                let error=format!("GPU obrigatória. O mpv não confirmou aceleração para {}. Tente VAAPI com cópia ou Automático e reabra o vídeo.",info.video_codec);
-                tracing::error!("{error}");
-                self.stop();
-                self.modal=Some(ModalDialog::Decoder{draft:None,status:Some((error,true))});
-                self.gpu_wait=None;
-            }
-        } else {self.gpu_wait=None;}
 
         let available = ctx.screen_rect();
         let layout = self.layout(available);
@@ -837,7 +824,7 @@ impl App {
             }
         }
 
-        self.draw_video(ctx, &layout,&info);
+        self.draw_video(ctx, &layout);
 
         if !self.fullscreen {
             self.draw_seekbar(ctx, &layout,&info);
@@ -1287,7 +1274,7 @@ impl App {
         }
     }
 
-    fn draw_video(&mut self, ctx: &Context, layout: &LayoutRects, info:&MediaInfo) {
+    fn draw_video(&mut self, ctx: &Context, layout: &LayoutRects) {
         let vr = layout.video;
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::new("video")));
         painter.rect_filled(vr, 0.0, Color32::BLACK);
@@ -1299,10 +1286,6 @@ impl App {
         let is_video_playing = self.mpv.has_render_context()
             && self.current_media.as_ref().map(|m| m.kind == MediaKind::Video || m.kind == MediaKind::Image || m.width > 0).unwrap_or(false);
 
-        if is_video_playing && crate::gpu_guard::strict() && !crate::gpu_guard::hardware(&info.hwdec_active) {
-            painter.text(vr.center(),Align2::CENTER_CENTER,"Verificando aceleração da GPU...",FontId::proportional(14.),Color32::WHITE);
-            return;
-        }
         if is_video_playing {
             let mpv = self.mpv.clone();
             let gl_state = self.gl_state.clone();
@@ -1723,7 +1706,7 @@ impl App {
                 let active = !matches!(info.hwdec_active.as_str(), "" | "no" | "false" | "none");
                 let decoder = if active { format!("GPU: {}", info.hwdec_active) }
                     else if info.hwdec_active.is_empty() { "DEC: —".to_owned() }
-                    else { "DEC: CPU".to_owned() };
+                    else { "DEC: CPU (compat.)".to_owned() };
                 badges.push((decoder, if active { Color32::from_rgb(0x60, 0xc0, 0xff) } else { col }));
                 badges.push((format!("{}x{}", info.width, info.height), col));
                 if let Some(track) = info.track_list.iter().find(|t| t.track_type == "video" && t.selected) {
@@ -2206,7 +2189,7 @@ impl App {
                                 Err(err) => status = Some((err, true)),
                             }
                         }
-                        ui.small("GPU obrigatória. Se a aceleração falhar, a reprodução de vídeo será interrompida.");
+                        ui.small("A GPU tem prioridade. Se o decodificador não suportar o vídeo ou falhar, o mpv poderá usar a CPU.");
                         if let Some((message, error)) = &status {
                             if *error { ui.colored_label(ui.visuals().error_fg_color, message.as_str()); }
                             else { ui.label(message.as_str()); }
@@ -2344,7 +2327,7 @@ impl App {
                     ui.radio_value(&mut draft.playback.end_action,EndAction::Next,"Próximo arquivo").on_hover_text("Reproduzir automaticamente a próxima mídia.");
                     ui.radio_value(&mut draft.playback.end_action,EndAction::Stop,"Parar").on_hover_text("Parar ao terminar o vídeo.");
                     ui.radio_value(&mut draft.playback.end_action,EndAction::Close,"Fechar player").on_hover_text("Encerrar o aplicativo ao terminar a mídia.");
-                    ui.add_enabled(!crate::gpu_guard::strict(),egui::Checkbox::new(&mut draft.ui.seek_preview,"Miniaturas (indisponíveis em GPU obrigatória)")).on_hover_text("Requer FFmpeg CLI local; evita decodificação paralela em 4K enquanto toca.");
+                    ui.add_enabled(!crate::gpu_guard::strict(),egui::Checkbox::new(&mut draft.ui.seek_preview,"Miniaturas externas desativadas")).on_hover_text("Requer FFmpeg CLI local; evita decodificação paralela em 4K enquanto toca.");
                     ui.separator();ui.heading("Interface");ui.horizontal(|ui|{
                         ui.selectable_value(&mut draft.ui.theme,"dark".to_owned(),"Escuro").on_hover_text("Usar a interface escura, ideal em ambientes com pouca luz.");
                         ui.selectable_value(&mut draft.ui.theme,"light".to_owned(),"Claro").on_hover_text("Usar a interface clara.");

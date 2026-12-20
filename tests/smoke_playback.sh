@@ -50,3 +50,15 @@ for media in video.mp4 audio.wav; do
         grep -q 'libmpv rendered frame' "$WORK/$media.log"
     fi
 done
+
+# A GPU request without an accessible VA device must still display video.
+sed -i 's/^hwdec=no$/hwdec=vaapi-copy/' "$WORK/config/linux-media-player/mpv.conf"
+rc=0
+XDG_CONFIG_HOME="$WORK/config" LIBGL_ALWAYS_SOFTWARE=1 LIBVA_DRIVER_NAME=kplayer_missing_driver RUST_LOG=debug \
+    timeout 7s xvfb-run -a "$BIN" "$WORK/video.mp4" > "$WORK/fallback.log" 2>&1 || rc=$?
+cat "$WORK/fallback.log"
+test "$rc" = 124
+grep -q 'mpv.conf: accepted hwdec=vaapi-copy' "$WORK/fallback.log"
+grep -q 'libmpv rendered frame' "$WORK/fallback.log"
+if grep -q 'libmpv playback failed:' "$WORK/fallback.log"; then exit 1; fi
+grep -qx 'hwdec=vaapi-copy' "$WORK/config/linux-media-player/mpv.conf"
