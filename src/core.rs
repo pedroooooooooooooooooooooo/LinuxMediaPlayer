@@ -287,10 +287,11 @@ impl MpvPlayer {
             let local=crate::mpv_config::load_overrides().unwrap_or_default();
             let requested=local.get("hwdec").unwrap_or(&settings.video.hwdec);
             player.try_set_option_str("hwdec",crate::gpu_guard::method(requested))?;
-            player.try_set_option_str("hwdec-software-fallback","no")
-                .or_else(|_|player.try_set_option_str("vd-lavc-software-fallback","no"))?;
-            info!("GPU_ONLY_POLICY_ENABLED");
         }
+        // Keep hardware preference across files. Let mpv recover per stream.
+        player.try_set_option_str("hwdec-software-fallback","3")
+            .or_else(|_|player.try_set_option_str("vd-lavc-software-fallback","3"))?;
+        info!("GPU_FIRST_DECODER_ENABLED");
         let init_rc = unsafe { mpv_initialize(raw_handle) };
         if init_rc < 0 {
             return Err(format!("mpv_initialize failed: {}", mpv_err_str(init_rc)).into());
