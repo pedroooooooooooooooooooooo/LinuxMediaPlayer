@@ -13,6 +13,7 @@ class PolicyTests(unittest.TestCase):
                 self.assertIn("--hwdec=" + ("no" if profile=="compat" else "auto-safe"), args)
                 self.assertEqual(args[-2:], ["--", "/file"])
                 self.assertIn("--audio-spdif=", args)
+                self.assertIn("--vo=gpu,x11,", args)
                 self.assertNotIn("--no-config", args) # resume configs must remain enabled
                 self.assertIn("--watch-later-options=start", args)
 
@@ -21,6 +22,7 @@ class PolicyTests(unittest.TestCase):
             args = mpv_args("mpv", "/ipc","/log",Settings(audio=profile),["/file"],"/watch")
             self.assertIn("--audio-spdif="+codecs,args)
             self.assertIn("--audio-device=auto", args)
+            if profile == "pcm51": self.assertIn("--audio-channels=5.1,stereo",args)
         self.assertIn("--audio-device=alsa/hdmi:CARD=HDMI",mpv_args("mpv","/ipc","/log",Settings(audio_device="alsa/hdmi:CARD=HDMI"),["/file"],"/watch"))
 
     def test_fsr(self):

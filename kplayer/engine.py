@@ -13,7 +13,7 @@ from pathlib import Path
 from .policy import config_dir, fsr_allowed, shader_file, mpv_args
 
 PROPERTIES = ("media-title", "path", "pause", "time-pos", "duration", "video-params",
-              "osd-dimensions", "hwdec-current", "video-codec", "audio-codec-name",
+              "osd-dimensions", "current-vo", "hwdec-current", "video-codec", "audio-codec-name",
               "audio-params", "audio-out-params", "current-ao", "audio-device",
               "frame-drop-count", "decoder-frame-drop-count", "playlist-pos",
               "playlist-count", "volume", "track-list")
@@ -213,7 +213,7 @@ class Engine:
                                 reduced = True
                                 self._event("warning", "Perdas de quadros: FSR suspenso até a próxima mídia.")
                             last_sample, last_drops = now, drops
-                        desired = shader if shader and fsr_allowed(properties.get("video-params"),
+                        desired = shader if shader and properties.get("current-vo") in ("gpu", "gpu-next") and fsr_allowed(properties.get("video-params"),
                                   properties.get("osd-dimensions"), settings, reduced) else ""
                         # At most one shader request in flight; errors are not retried in a loop.
                         if not shader_failed and not any(v == "shader" for v in requests.values()) and desired != (shader_applied or ""):

@@ -15,7 +15,7 @@ jobs:
       - name: Install native test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk python3-venv mpv ffmpeg xvfb xauth libgl1
+          sudo apt-get install -y python3-tk python3-venv mpv ffmpeg xvfb xauth libgl1 libgl1-mesa-dri libglx-mesa0
       - name: Unit and IPC tests
         run: |
           python3 -m unittest discover -s tests -v

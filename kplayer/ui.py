@@ -14,7 +14,7 @@ from .diagnostics import report
 
 BG, PANEL, FG, MUTED, ACCENT = "#101720", "#192532", "#eaf0f6", "#a9bac9", "#64d9ca"
 PROFILES = {"Automático (GPU primeiro)": "auto", "Leve (sem FSR)": "light", "Compatibilidade (CPU)": "compat"}
-AUDIO = {"PCM automático": "pcm", "Dolby Digital / Plus": "dolby", "HDMI bitstream completo": "hdmi"}
+AUDIO = {"PCM automático": "pcm", "PCM 5.1 / fallback estéreo": "pcm51", "Dolby Digital / Plus": "dolby", "HDMI bitstream completo": "hdmi"}
 
 def reverse(mapping, value):
     return next((k for k, v in mapping.items() if v == value), next(iter(mapping)))
@@ -376,7 +376,7 @@ class App:
         decoder = p.get("hwdec-current")
         decoder = "CPU" if decoder == "no" else decoder or "—"
         audio = a.get("format", "—") + " / " + str(a.get("channels", "—")) if isinstance(a,dict) else "—"
-        self.metrics.set(f"{dimensions} · Decodificador: {decoder} · Áudio: {audio} · FSR {'ativo' if self.fsr_active else 'desligado'}")
+        self.metrics.set(f"{dimensions} · VO: {p.get('current-vo') or '—'} · Decodificador: {decoder} · Áudio: {audio} · FSR {'solicitado' if self.fsr_active else 'desligado'}")
         duration, position = p.get("duration"), p.get("time-pos")
         self.elapsed.set(f"{time_label(position)} / {time_label(duration)}")
         if isinstance(duration, (int,float)) and duration > 0 and isinstance(position,(int,float)) and not self.seeking:

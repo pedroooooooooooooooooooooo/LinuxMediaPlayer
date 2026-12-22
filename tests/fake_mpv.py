@@ -16,7 +16,7 @@ if args[-1].endswith("crash"):
 if args[-1].endswith("hang"):
     time.sleep(30)
     sys.exit(0)
-observed = {"media-title": "Synthetic", "video-params": {"w":1280,"h":720},
+observed = {"media-title": "Synthetic", "current-vo":"gpu","video-params": {"w":1280,"h":720},
             "osd-dimensions": {"w":1920,"h":1080}, "time-pos":1.0,
             "duration":60.0, "hwdec-current":"vaapi", "pause":False}
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:

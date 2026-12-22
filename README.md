@@ -28,10 +28,10 @@ bash packaging/install.sh
 - Controle por teclado, pausa, seek, volume, tela cheia, fila, seleção de faixas e legendas pelos controles nativos MPV.
 - **Automático:** solicita GPU com fallback de decodificação do MPV; escalonadores bilineares, sem interpolação e sem deband.
 - **Leve:** mesmo caminho econômico, FSR sempre desligado.
-- **Compatibilidade:** decodificação CPU, seleção de renderer pelo MPV. Não exige OpenGL no painel.
+- **Compatibilidade:** decodificação CPU, seleção de renderer com fallback X11 e outros VOs compilados no MPV. Não exige OpenGL no painel.
 - Para a Hisense 40A4N, mantenha SDR Rec.709. A tela física é Full HD. Uma fonte 4K pode ser reproduzida e reduzida pelo MPV; não cria uma tela 4K.
-- **FSR:** opt-in, selecione o arquivo GLSL local. Fica desligado em FHD, 4K e acima, em modo leve/compatibilidade e quando a área de vídeo não aumenta ambos os eixos. Perdas repetidas suspendem FSR até a próxima mídia. Não baixa shaders automaticamente.
-- **Áudio:** PCM por padrão. Dolby permite AC-3/E-AC-3, incluindo Atmos quando a trilha DD+ e a cadeia HDMI suportarem; modo bitstream completo solicita também DTS/DTS-HD/TrueHD. Escolha a saída HDMI padrão do sistema ou o ID listado no Diagnóstico. Não garante que TV/AVR/soundbar aceite os formatos. O botão de desligar volta ao PCM; se o áudio não reinicializar, pare e reproduza.
+- **FSR:** opt-in, selecione o arquivo GLSL local. Só é solicitado ao renderer GPU/gpu-next. Fica desligado em FHD, 4K e acima, em modo leve/compatibilidade e quando a área de vídeo não aumenta ambos os eixos. Perdas repetidas suspendem FSR até a próxima mídia. Não baixa shaders automaticamente.
+- **Áudio:** PCM automático por padrão; o modo PCM 5.1 solicita surround com fallback estéreo. Dolby permite AC-3/E-AC-3, incluindo Atmos quando a trilha DD+ e a cadeia HDMI suportarem; modo bitstream completo solicita também DTS/DTS-HD/TrueHD. Escolha a saída HDMI padrão do sistema ou o ID listado no Diagnóstico. Não garante que TV/AVR/soundbar aceite os formatos. O botão de desligar volta ao PCM; se o áudio não reinicializar, pare e reproduza.
 - Configuração em `$XDG_CONFIG_HOME/kplayer-v2/` (ou `~/.config/kplayer-v2/`), escrita atômica. Não altera MPV global, drivers, overrides Flatpak ou outros players. Posição de reprodução salva pelo MPV em diretório próprio.
 
 ## Streaming

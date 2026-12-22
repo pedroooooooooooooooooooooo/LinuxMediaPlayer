@@ -41,7 +41,7 @@ class Transport:
         self.sent.append(cmd)
         self.emit({"request_id":message["request_id"],"error":"success"})
         if cmd[0]=="observe_property":
-            values={"video-params":{"w":1280,"h":720},"osd-dimensions":{"w":1920,"h":1080},
+            values={"current-vo":"gpu","video-params":{"w":1280,"h":720},"osd-dimensions":{"w":1920,"h":1080},
                     "pause":False,"hwdec-current":"vaapi","media-title":"Test"}
             self.emit({"event":"property-change","name":cmd[2],"data":values.get(cmd[2])})
             if cmd[2]=="track-list": self.emit({"event":"file-loaded"})

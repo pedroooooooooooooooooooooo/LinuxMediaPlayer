@@ -18,7 +18,7 @@ SERVICES = {
     "Paramount+": "https://www.paramountplus.com/",
 }
 PASSTHROUGH = {
-    "pcm": "", "dolby": "ac3,eac3", "hdmi": "ac3,eac3,dts,dts-hd,truehd",
+    "pcm": "", "pcm51": "", "dolby": "ac3,eac3", "hdmi": "ac3,eac3,dts,dts-hd,truehd",
 }
 PROFILES = ("auto", "light", "compat")
 
@@ -141,7 +141,7 @@ def mpv_args(executable, socket_path, log_path, settings, sources, watch_dir):
         "--input-ipc-server=" + str(socket_path), "--log-file=" + str(log_path),
         "--msg-level=all=warn", "--hwdec=" + ("no" if s.profile == "compat" else "auto-safe"),
         "--audio-spdif=" + PASSTHROUGH[s.audio],
-        "--audio-channels=" + ("stereo" if s.profile == "compat" and s.audio == "pcm" else "auto-safe"),
+        "--audio-channels=" + ("5.1,stereo" if s.audio == "pcm51" else "stereo" if s.profile == "compat" and s.audio == "pcm" else "auto-safe"),
         "--audio-device=" + s.audio_device,
         "--alang=" + s.language, "--slang=" + s.subtitles,
         "--fullscreen=" + ("yes" if s.fullscreen else "no"),
@@ -150,10 +150,14 @@ def mpv_args(executable, socket_path, log_path, settings, sources, watch_dir):
         "--watch-later-directory=" + str(watch_dir), "--watch-later-options=start",
     ]
     if s.profile != "compat":
-        opt += ["--vo=gpu", "--gpu-api=auto", "--video-sync=audio", "--interpolation=no",
+        opt += ["--vo=gpu,x11,", "--gpu-api=auto", "--video-sync=audio", "--interpolation=no",
                 "--deband=no", "--scale=bilinear", "--cscale=bilinear", "--dscale=bilinear",
                 "--hdr-compute-peak=no"]
         if s.sdr:
             opt += ["--target-prim=bt.709", "--target-trc=bt.1886", "--tone-mapping=auto"]
-    # Compatibility deliberately leaves renderer selection to MPV.
+    else:
+        # Native X11 is the low-feature fallback when GPU context creation fails.
+        # A trailing comma leaves other compiled video outputs available.
+        opt += ["--vo=gpu,x11,"]
+    # Do not require a specific GPU API, vendor or compositor.
     return [executable, *opt, "--", *sources]
