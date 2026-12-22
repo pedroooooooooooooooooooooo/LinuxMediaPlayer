@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
-  <title>K Player</title>
-  <rect x="2" y="2" width="60" height="60" rx="15" fill="#1951ad"/>
-  <path fill="white" d="M14 14h8v14l13-14h11L29 32l17 18H35L22 36v14h-8z"/>
-  <path fill="#72f4ed" d="M39 24l14 8-14 8z"/>
-</svg>

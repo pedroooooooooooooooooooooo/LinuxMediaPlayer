@@ -1,142 +1,43 @@
-name: Build Linux Universal Packages (AppImage & Flatpak)
-
+name: K Player Next — Validate and package
 on:
   push:
-    branches: [ main, master, "audit/**" ]
-    tags: [ 'v*' ]
+    branches: ['refactor/**']
   pull_request:
   workflow_dispatch:
-
+permissions:
+  contents: read
 jobs:
-  build-appimage:
-    name: Build AppImage (x86_64)
+  validate:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux build dependencies
+      - uses: actions/checkout@v4
+      - name: Install native test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            build-essential pkg-config \
-            libmpv-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libx11-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libgl1-mesa-dev libegl1-mesa-dev libfuse2t64 curl ffmpeg xvfb xauth xdotool
-
-      - name: Check project compiles
-        run: cargo check --all-targets --features "wayland,x11"
-
-      - name: Run unit tests
-        run: cargo test --features "wayland,x11"
-
-      - name: Test audio filters (FFmpeg)
-        run: python3 tests/test_audio_filters.py
-
-      - name: Test packaging scripts offline
-        run: python3 tests/test_packaging_scripts.py
-
-      - name: Build release for playback smoke test
-        run: cargo build --release --features "wayland,x11"
-
-      - name: Check production rejects software OpenGL
+          sudo apt-get install -y python3-tk python3-venv mpv ffmpeg xvfb xauth libgl1
+      - name: Unit and IPC tests
         run: |
-          rc=0
-          LIBGL_ALWAYS_SOFTWARE=1 timeout 15s xvfb-run -a target/release/linux-media-player >gpu-guard.log 2>&1 || rc=$?
-          cat gpu-guard.log
-          test "$rc" -ne 0 && test "$rc" -ne 124
-          grep -q GPU_FIRST_DECODER_ENABLED gpu-guard.log
-          grep -q GPU_ONLY_RENDERER_REJECTED gpu-guard.log
-
-      - name: Playback smoke test (Xvfb / software OpenGL)
-        run: bash tests/smoke_playback.sh
-
-      - name: Verify video orientation and 4K HDR playback
-        run: bash tests/test_video_orientation.sh
-
-      - name: Check compact UI and contextual help
-        run: bash tests/test_ui_controls.sh
-
-      - name: Upload UI preview
-        uses: actions/upload-artifact@v4
+          python3 -m unittest discover -s tests -v
+          python3 -m kplayer --self-test
+          python3 -m compileall -q kplayer
+      - name: Native MPV and UI smoke tests
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          xvfb-run -a python3 -m tests.smoke_real
+          xvfb-run -a python3 -m tests.smoke_gui
+      - name: Build AppImage (requires host MPV)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install 'pyinstaller==6.12.0'
+          .venv/bin/pyinstaller --noconfirm --clean --onedir --paths . --name kplayer-next packaging/launcher.py
+          dist/kplayer-next/kplayer-next --self-test
+          curl --fail --location --retry 3 -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          APPIMAGETOOL=/tmp/appimagetool bash packaging/build-appimage.sh
+      - uses: actions/upload-artifact@v4
         with:
-          name: LinuxMediaPlayer-UI-Preview
-          path: target/ui-preview/*.png
+          name: KPlayer-Next-AppImage-x86_64
+          path: output/KPlayer-Next-x86_64.AppImage
           if-no-files-found: error
-
-      - name: Verify saved playback resume
-        run: bash tests/test_resume.sh
-
-      - name: Build AppImage
-        run: |
-          chmod +x scripts/build_appimage.sh
-          ./scripts/build_appimage.sh
-
-      - name: Verify packaged loader and software playback
-        run: |
-          target/AppDir/AppRun --version
-          bash tests/smoke_playback.sh target/AppDir/AppRun
-
-      - name: Upload AppImage artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LinuxMediaPlayer-AppImage-x86_64
-          path: dist/*.AppImage
-          if-no-files-found: error
-
-  build-flatpak:
-    name: Build Flatpak Bundle (x86_64)
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain (for cargo vendor)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Flatpak & Flatpak Builder
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
-
-      - name: Build Flatpak bundle
-        run: |
-          chmod +x scripts/build_flatpak.sh
-          ./scripts/build_flatpak.sh
-
-      - name: Upload Flatpak artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LinuxMediaPlayer-Flatpak-x86_64
-          path: dist/*.flatpak
-          if-no-files-found: error
-
-  release:
-    name: Publish GitHub Release
-    needs: [ build-appimage, build-flatpak ]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/**/*.AppImage
-            artifacts/**/*.flatpak
