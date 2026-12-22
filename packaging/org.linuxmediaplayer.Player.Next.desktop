@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=K Player Next
+Comment=Reprodutor MPV e central de streaming
+Exec=kplayer-next %F
+Icon=org.linuxmediaplayer.Player.Next
+Terminal=false
+Categories=AudioVideo;Player;

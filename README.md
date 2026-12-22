@@ -1,98 +1,68 @@
-<p align="center"><img src="packaging/org.linuxmediaplayer.Player.svg" width="96" alt="Símbolo do K Player"></p>
-<h1 align="center">K Player</h1>
-<p align="center">Reprodutor de vídeo e áudio para Linux, feito em Rust com libmpv.</p>
+# K Player Next — 2.0.0-alpha.1
 
-**[Baixar AppImage](https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/releases/latest/download/KPlayer-x86_64.AppImage)** · [Baixar Flatpak](https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/releases/latest/download/KPlayer-x86_64.flatpak) · [Versões](https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/releases) · [Compilar e testar](docs/DESENVOLVIMENTO.md)
+Reconstrução experimental do K Player para Linux. **Python 3.10+ e Tkinter + MPV nativo**; não embute libmpv, Chromium ou uma textura OpenGL própria. A janela de reprodução pertence ao MPV; o painel permanece independente. O motor de streaming abre páginas oficiais no navegador padrão, sem alterar DRM.
 
-## Instalação em Linux x86_64
+Esta branch não substitui a versão 1.5.1 instalada. O identificador de desktop e a configuração são separados. Não migra automaticamente as antigas opções Rust.
 
-Escolha um pacote. Execute os comandos na pasta do download.
-
-### AppImage
+## Fedora KDE — teste
 
 ```bash
-chmod +x KPlayer-x86_64.AppImage
-./KPlayer-x86_64.AppImage
+sudo dnf install python3 python3-tkinter mpv
+git clone --branch refactor/kplayer-2.0-alpha --single-branch https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer.git kplayer-next
+cd kplayer-next
+python3 -m kplayer
 ```
 
-Se o sistema não conseguir montar o AppImage por falta de FUSE, tente executar com `--appimage-extract-and-run`.
+O pacote MPV deve estar disponível em um repositório habilitado e confiável da distribuição. Se o DNF não o encontrar, revise os repositórios e codecs instalados antes de prosseguir. Em Debian/Ubuntu: `sudo apt install python3-tk mpv`; em Arch/CachyOS: `sudo pacman -S python tk mpv`. Tk pode usar XWayland em sessões KDE Wayland; o MPV pode abrir sua janela Wayland nativa.
 
-### Flatpak
+Instalação opcional no menu, sem root:
 
 ```bash
-flatpak install --user ./KPlayer-x86_64.flatpak
-flatpak run org.linuxmediaplayer.Player
+bash packaging/install.sh
+~/.local/bin/kplayer-next
 ```
 
-O Flatpak requer os runtimes correspondentes. O identificador antigo foi mantido para preservar instalações anteriores.
+## Reprodução
 
-## GPU preferencial e compatibilidade automática
+- Adicione arquivos locais ou URL HTTP(S) direta de mídia sem DRM. Reproduzir fila começa no primeiro item selecionado; o MPV controla a lista e janela.
+- Controle por teclado, pausa, seek, volume, tela cheia, fila, seleção de faixas e legendas pelos controles nativos MPV.
+- **Automático:** solicita GPU com fallback de decodificação do MPV; escalonadores bilineares, sem interpolação e sem deband.
+- **Leve:** mesmo caminho econômico, FSR sempre desligado.
+- **Compatibilidade:** decodificação CPU, seleção de renderer com fallback X11 e outros VOs compilados no MPV. Não exige OpenGL no painel.
+- Para a Hisense 40A4N, mantenha SDR Rec.709. A tela física é Full HD. Uma fonte 4K pode ser reproduzida e reduzida pelo MPV; não cria uma tela 4K.
+- **FSR:** opt-in, selecione o arquivo GLSL local. Só é solicitado ao renderer GPU/gpu-next. Fica desligado em FHD, 4K e acima, em modo leve/compatibilidade e quando a área de vídeo não aumenta ambos os eixos. Perdas repetidas suspendem FSR até a próxima mídia. Não baixa shaders automaticamente.
+- **Áudio:** PCM automático por padrão; o modo PCM 5.1 solicita surround com fallback estéreo. Dolby permite AC-3/E-AC-3, incluindo Atmos quando a trilha DD+ e a cadeia HDMI suportarem; modo bitstream completo solicita também DTS/DTS-HD/TrueHD. Escolha a saída HDMI padrão do sistema ou o ID listado no Diagnóstico. Não garante que TV/AVR/soundbar aceite os formatos. O botão de desligar volta ao PCM; se o áudio não reinicializar, pare e reproduza.
+- Configuração em `$XDG_CONFIG_HOME/kplayer-v2/` (ou `~/.config/kplayer-v2/`), escrita atômica. Não altera MPV global, drivers, overrides Flatpak ou outros players. Posição de reprodução salva pelo MPV em diretório próprio.
 
-A partir da versão 1.5.1, o mpv tenta usar o decodificador por hardware. Se a GPU ou o driver não aceitar o formato ou o perfil do vídeo, ou se a decodificação falhar, o mpv pode usar software para aquele vídeo. O próximo arquivo mantém a preferência por GPU.
+## Streaming
 
-Em **CPU/GPU**, confira o método em uso e o renderizador OpenGL separadamente. O desenho da imagem continua exigindo aceleração gráfica. Miniaturas externas permanecem desativadas.
+Netflix, Prime Video, Disney+, HBO Max, Apple TV, YouTube, Globoplay e Paramount+ são abertos no navegador padrão; o navegador e o serviço cuidam de login, DRM, qualidade e áudio. Nenhuma extração de chaves ou interceptação de conteúdo. O navegador precisa ser compatível com o serviço e a assinatura.
 
-Os testes com Xvfb usam uma exceção explícita para regressões em software e outro teste exige a recusa do renderizador por software em produção.
+**4K, HDR e Atmos comerciais não são garantidos pelo K Player.** Não aplicamos as opções do MPV ao navegador. A aba Streaming desta versão é um lançador; não é um navegador embutido ou dispositivo certificado.
 
-## Primeiro filme
+## Diagnóstico
 
-1. Arraste um vídeo para a janela ou pressione **Ctrl+O**.
-2. Em **CPU/GPU**, escolha **Automático**. Durante a reprodução, confira **Em uso**. A opção solicitada pode ser diferente do decodificador ativo.
-3. Para assistir a HDR numa tela SDR, ative **Filme**. O modo leve usa conversão estática e suspende o FSR.
-4. Passe o mouse sobre os controles para consultar a ajuda.
+Verifique decodificador ativo, dimensões reais e formato de áudio reportado pelo MPV. O modo de áudio configurado não comprova que Atmos está chegando ao equipamento. A aba Diagnóstico coleta dados locais de MPV, VA-API, Vulkan, PCI, conectores DRM e áudio. Revise antes de compartilhar. Nenhuma ferramenta de diagnóstico exige root.
 
-## Computadores modestos
+## Pacotes e testes
 
-Abra **Preferências → Assistente de reprodução** ou pressione **F8**. Marque **Otimizar automaticamente** para ativar a análise local. A opção começa desativada.
+```bash
+python3 -m unittest discover -s tests -v
+python3 -m kplayer --self-test
+python3 -m compileall -q kplayer
+# Linux com MPV, FFmpeg, Xvfb, Tk e Xauth:
+xvfb-run -a python3 -m tests.smoke_real
+xvfb-run -a python3 -m tests.smoke_gui
+```
 
-O assistente consulta CPU, RAM, fabricante da GPU quando visível e contadores do mpv. Duas amostras consecutivas de aproximadamente quatro segundos com perdas acima do limite acionam o perfil leve. Ele suspende miniaturas e FSR e substitui HDR dinâmico por estático quando aplicável. O ajuste termina ao trocar o vídeo ou desativar a opção.
+O workflow experimental compila um AppImage do painel com Python/Tk; **MPV nativo continua sendo dependência** para aproveitar drivers e codecs do host, evitando bundling inconsistente. Não publica releases estáveis. A reintrodução de Flatpak autocontido necessita validar runtime, MPV CLI, OSC, codecs, drivers e portal; não incluímos acesso amplo ao host para contornar isso.
 
-O assistente preserva a resolução, o áudio e a escolha do decodificador. Se os efeitos já estiverem desligados, o ganho pode ser pequeno. A reprodução 4K depende do codec, do perfil, da GPU e do driver.
+## Arquitetura
 
-## Controles
+- `kplayer/policy.py`: perfis e persistência, validação de mídia/shader, regras FSR.
+- `kplayer/engine.py`: processo MPV, IPC JSON privado, timeouts, recuperação e observações.
+- `kplayer/ui.py`: interface escura com reprodução, streaming, Modo Filme e diagnóstico.
+- `kplayer/diagnostics.py`: inventário local sem sudo.
+- `tests/`: política, IPC real com processo fake, simulação e smoke tests reais.
 
-| Tecla | Ação |
-|---|---|
-| Espaço | Reproduzir ou pausar |
-| Esquerda / Direita | Voltar ou avançar 10 segundos |
-| Cima / Baixo | Ajustar volume |
-| M | Silenciar ou restaurar o som |
-| F ou F11 | Alternar tela cheia |
-| Ctrl+L | Mostrar a lista de reprodução |
-| Ctrl+U | Abrir um endereço de mídia |
-| Ctrl+I / Ctrl+J | Informações da mídia / codecs |
-| Ctrl+P | Estatísticas de reprodução |
-| Ctrl+, | Preferências |
-| F8 | Assistente de reprodução |
-
-Na lista, a **lixeira** interrompe a reprodução e limpa a fila sem excluir arquivos. O **X** apenas oculta o painel.
-
-## Cinema em casa
-
-- **HDMI** envia o áudio codificado para equipamentos compatíveis. Em janelas estreitas, use o menu Áudio. Se faltar som, desative o passthrough e teste PCM estéreo.
-- **Legendas** permite selecionar faixas e ajustar a sincronização. Prioridades de idioma ficam em Ferramentas → Cinema e reprodução.
-- **FSR** é opcional e exige um shader local. Só se aplica a vídeos abaixo de Full HD quando há ampliação e o Modo Filme está desligado.
-- A versão estável usa **OpenGL**. O [Vulkan experimental](https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/pull/6) permanece separado.
-
-## Solução de problemas
-
-| Sintoma | O que verificar |
-|---|---|
-| Filme engasga | Abra Ctrl+P e observe os quadros perdidos. Confira o decodificador em CPU/GPU. |
-| Tela mostra Carregando | Verifique a rede e os ajustes de cache antes de mudar o decodificador. |
-| GPU indisponível | Confirme suporte ao codec e ao perfil. Teste Automático ou uma opção com cópia. |
-
-
-Em **Ferramentas → Configurações do MPV**, use a busca e clique em **Salvar e aplicar**. Algumas alterações exigem reabrir a mídia.
-
-Os arquivos `settings.json` e `mpv.conf` ficam em `$XDG_CONFIG_HOME/linux-media-player/`, normalmente `~/.config/linux-media-player/`. No Flatpak, procure em `~/.var/app/org.linuxmediaplayer.Player/config/linux-media-player/`. O editor utiliza um arquivo próprio e preserva o MPV independente.
-
-Para [relatar um problema](https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/issues), informe versão, distribuição, GPU, Wayland ou X11, pacote e passos para reproduzir. Revise o diagnóstico exportado em Ferramentas e remova caminhos e endereços privados antes de publicar.
-
-[Licença](LICENSE) · [Código-fonte](src/) · [Testes automatizados](https://github.com/pedroooooooooooooooooooooo/LinuxMediaPlayer/actions)
-
-### Diagnóstico VA-API no AppImage
-
-O AppImage procura primeiro as bibliotecas VA-API do sistema. Quando faltam dependências, usa o conjunto incluído e busca drivers também nos diretórios do Fedora Freeworld. Não força um fabricante. Um LIBVA_DRIVERS_PATH definido pelo usuário tem prioridade.
-
-Para investigar, abra um vídeo e consulte **CPU/GPU → Em uso**. Exporte o diagnóstico em Ferramentas. Para logs detalhados use `./KPlayer-x86_64.AppImage --log-level debug "filme.mkv" > kplayer.log 2>&1`. Remova dados pessoais antes de compartilhar. A renderização OpenGL e a decodificação de vídeo são independentes.
+Leia [notas técnicas](docs/REFACTOR.md). Referências: [MPV manual](https://mpv.io/manual/stable/), [Linux Guide](https://github.com/mikeroyal/Linux-Guide), [shader FSR sugerido](https://gist.githubusercontent.com/agyild/82219c545228d70c5604f865ce0b0ce5/raw/2623d743b9c23f500ba086f05b385dcb1557e15d/FSR.glsl).

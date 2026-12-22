@@ -1,29 +1,8 @@
-# Build artifacts
-/target/
-**/*.rs.bk
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-
-# Cargo application lockfile should be committed for reproducible builds
-
-# Local config
-local_settings.json
-
-# AppImage/Flatpak builds
-*.AppImage
-*.flatpak
+__pycache__/
+*.py[cod]
+.venv/
 build/
 dist/
-vendor/
-.cargo/
+AppDir/
+output/
+*.spec
